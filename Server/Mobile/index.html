@@ -3,26 +3,34 @@
 <header><div class="brand"><span class="brand-icon">◉</span><div><strong>CameraView</strong><small id="server">Camera của bạn</small></div></div><button id="logout" class="text-button hidden">Đăng xuất</button></header>
 <section id="login" class="login"><div class="hero-icon">◉</div><h1>Xem camera mọi lúc</h1><p>Đăng nhập bằng tài khoản CameraView trên máy chủ.</p><form id="login-form"><label>Tài khoản<input id="username" autocomplete="username" required></label><label>Mật khẩu<input id="password" type="password" autocomplete="current-password" required></label><button class="primary">Đăng nhập</button><p id="login-error" class="error" role="alert"></p></form></section>
 <section id="app" class="hidden">
+<div id="deskbar"><button id="home">Trực tiếp</button><button id="review">Xem lại</button><button id="toggle-list">Camera</button><button id="full">Toàn màn hình</button></div>
+<aside id="rail"><section><h2>Camera <small id="camera-count"></small></h2>
+<input type="search" id="find-camera" placeholder="Tìm camera" aria-label="Tìm camera">
+<div id="camera-list"></div></section>
+</aside>
 <section id="live-page" class="page">
-<div class="section-title"><h1>Trực tiếp</h1><span id="camera-count"></span></div>
+<div id="cameras" class="camera-grid"></div>
 <div class="grid-tools">
 <div role="group" aria-label="Bố cục camera"><button data-size="1">1×1</button><button data-size="2">2×2</button><button data-size="3">3×3</button></div>
 <div id="pager"><button id="prev" aria-label="Trang trước">‹</button><span id="position"></span><button id="next" aria-label="Trang sau">›</button></div>
-</div><div id="cameras" class="camera-grid"></div>
+<button id="fit">Tỷ lệ gốc</button><button id="reset-grid">Đặt lại</button></div>
+<div id="cellbar"><span id="cell-name"></span><button id="focus-cell">Phóng lớn</button><button id="play-cell">Xem lại</button><button id="close-cell">Đóng ô</button></div>
 <div class="quick-lists">
-<section><h2>Danh sách camera</h2>
-<input type="search" id="find-camera" placeholder="Tìm camera" aria-label="Tìm camera">
-<div id="camera-list"></div></section>
 <section><div class="section-title"><h2>Sự kiện gần đây</h2><button class="soft" id="recent-refresh">Làm mới</button></div>
 <div id="recent" class="list"></div></section>
 </div></section>
 <section id="player" hidden>
 <div class="viewer-top"><button id="back" class="soft">‹ Lưới</button><strong id="camera-name"></strong><button class="soft" id="live">Trực tiếp</button></div>
-<div id="stage"><div id="player-media"></div><strong id="player-title"></strong></div>
+<div id="screens"><div id="stage"><div id="player-media"></div><strong id="player-title"></strong></div></div>
 <nav aria-label="Chế độ camera"><button data-mode="replay">Xem lại</button><button data-mode="events">Sự kiện</button><button data-mode="ptz">PTZ</button></nav>
 <p id="player-status" role="status"></p>
 <section id="replay" hidden>
-<div class="time-tools">
+<div id="transport">
+<button id="pause">Tạm dừng</button><select id="speed" aria-label="Tốc độ phát"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option></select>
+<select id="review-size" aria-label="Lưới xem lại"><option value="1">1×1</option><option value="2">2×2</option><option value="3">3×3</option></select>
+<button id="sync" aria-pressed="true">Đồng bộ</button>
+<button id="export-open">Xuất MP4</button></div>
+<div class="time-tools"><input type="time" step="1" aria-label="Giờ phát" id="seek-clock"><button id="seek-go">Phát từ đây</button>
 <input id="replay-day" type="date" aria-label="Ngày ghi hình">
 <select id="axis" aria-label="Hướng dòng thời gian"><option value="auto">Tự động</option><option value="x">Ngang</option><option value="y">Dọc</option></select>
 <button class="soft" id="refresh-day" aria-label="Cập nhật bản ghi">↻</button>
@@ -33,7 +41,7 @@
 <canvas id="ticks" tabindex="0" role="slider" aria-label="Thời điểm xem lại" aria-valuemin="0" aria-valuemax="86399"></canvas>
 <div class="legend"><span>Đã ghi</span><span id="span-label"></span></div>
 </div>
-<form id="trim">
+<form id="trim" hidden>
 <div class="section-title"><strong>✂  Cắt video</strong><button type="button" class="text-button" id="use-time">Lấy giờ đang xem</button></div>
 <div class="time-tools">
 <label>Bắt đầu<input type="time" id="cut-start" step="1" required></label>

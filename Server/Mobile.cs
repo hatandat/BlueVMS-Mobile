@@ -18,7 +18,7 @@ sealed partial class Node{
             var asset=typeof(Node).Assembly.GetManifestResourceStream("Mobile."+file);
             if(asset==null)return Results.NotFound();
             if(file=="sw.js")ctx.Response.Headers["Service-Worker-Allowed"]="/mobile/";
-            ctx.Response.Headers.ContentSecurityPolicy="default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'";
+            ctx.Response.Headers.ContentSecurityPolicy="default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'";
             var mime=file.EndsWith(".png")?"image/png":file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":file.EndsWith(".webmanifest")?"application/manifest+json":"text/html";
             return Results.Stream(asset,mime);
         });
@@ -36,6 +36,7 @@ sealed partial class Node{
         }).RequireRateLimiting("login");
     }
     static readonly SemaphoreSlim conversions=new(2);
+    static readonly SemaphoreSlim comparisons=new(2);
     // Relay sends a four-byte little-endian length followed by one JPEG.
     sealed class TileSink(int slot,System.Threading.Channels.ChannelWriter<(int,byte[])> queue):MemoryStream{
         long next;
@@ -166,20 +167,26 @@ sealed partial class Node{
             var camera=MobileAllowed(ctx,key);if(camera==null){ctx.Response.StatusCode=404;return;}
             var file=FilesFor(((State)ctx.Items["state"]!).Data.Settings,camera,day).FirstOrDefault(x=>x.Item.Id==id);
             if(file.Path==null){ctx.Response.StatusCode=404;return;}
-            if(!await conversions.WaitAsync(0,ctx.RequestAborted)){ctx.Response.StatusCode=429;return;}
+            var small=ctx.Request.Query["tile"]=="1";
+            var pool=small?comparisons:conversions;
+            if(!await pool.WaitAsync(small?20000:0,ctx.RequestAborted)){ctx.Response.StatusCode=429;return;}
             try{
             var info=new ProcessStartInfo(StreamWorker.Exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             if(int.TryParse(ctx.Request.Query["offset"],out var offset)&&offset is >0 and <86400){
                 info.ArgumentList.Add("-ss");info.ArgumentList.Add(offset.ToString());
             }
-            foreach(var arg in new[]{"-v","error","-i",file.Path,"-map","0:v:0","-map","0:a?","-c:v","libx264","-threads","2","-g","30","-preset","veryfast","-pix_fmt","yuv420p","-c:a","aac","-movflags","frag_keyframe+empty_moov+default_base_moof","-f","mp4","pipe:1"})info.ArgumentList.Add(arg);
+            foreach(var arg in new[]{"-v","error","-threads","2","-i",file.Path,"-map","0:v:0"})info.ArgumentList.Add(arg);
+            if(small){
+                foreach(var arg in new[]{"-t","12","-an","-vf","fps=8,scale=480:-2","-filter_threads","1"})info.ArgumentList.Add(arg);
+            }else foreach(var arg in new[]{"-map","0:a?"})info.ArgumentList.Add(arg);
+            foreach(var arg in new[]{"-c:v","libx264","-threads","2","-g","30","-preset","veryfast","-pix_fmt","yuv420p","-c:a","aac","-movflags","frag_keyframe+empty_moov+default_base_moof","-f","mp4","pipe:1"})info.ArgumentList.Add(arg);
             using var process=Process.Start(info)!;
             process.BeginErrorReadLine();
             using var cancel=ctx.RequestAborted.Register(()=>{try{if(!process.HasExited)process.Kill(true);}catch{}});
             ctx.Response.ContentType="video/mp4";
             try{await process.StandardOutput.BaseStream.CopyToAsync(ctx.Response.Body,ctx.RequestAborted);await process.WaitForExitAsync(ctx.RequestAborted);}
             finally{if(!process.HasExited)process.Kill(true);}
-            }finally{conversions.Release();}
+            }finally{pool.Release();}
         });
     }
     record MobileClip(string Id,string Key,int BeforeMs,int LengthMs,bool Demo){

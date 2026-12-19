@@ -5,7 +5,7 @@ const formatDate=value=>new Date(value).toLocaleString('vi-VN',{dateStyle:'short
 const errorText=error=>error?.message||'Không kết nối được máy chủ';
 async function request(path,options={}){const response=await fetch(api+path,{credentials:'same-origin',cache:'no-store',...options});if(response.status===401){showLogin();throw Error('Phiên đăng nhập đã hết hạn')}if(!response.ok)throw Error('Lỗi máy chủ '+response.status);return response.status===204?null:response.json()}
 function showLogin(){catalog=null;stopGrid();pageIndex=0;$('login').classList.remove('hidden');$('app').classList.add('hidden');$('logout').classList.add('hidden');resetView();$('cameras').replaceChildren()}
-function showApp(){ $('login').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');$('server').textContent=catalog.server;$('camera-count').textContent=catalog.cameras.length+' camera';openFromUrl() }
+function showApp(){ slots=catalog.cameras.slice();chosen=-1; $('login').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');$('server').textContent=catalog.server;$('camera-count').textContent=catalog.cameras.length+' kênh';openFromUrl() }
 async function boot(){try{catalog=await request('/catalog');showApp()}catch{showLogin()}}
 $('login-form').addEventListener('submit',async event=>{event.preventDefault();$('login-error').textContent='';try{const response=await fetch('/mobile/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('username').value,password:$('password').value})});if(!response.ok)throw Error(response.status===401?'Tài khoản hoặc mật khẩu không đúng':'Không đăng nhập được');$('password').value='';await boot()}catch(error){$('login-error').textContent=errorText(error)}});
 $('logout').onclick=async()=>{try{const registration=await navigator.serviceWorker?.getRegistration();const subscription=await registration?.pushManager.getSubscription();if(subscription){await request('/push-remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(subscription.toJSON())});await subscription.unsubscribe()}}catch{}try{await request('/logout',{method:'POST'})}catch{}showLogin()};
@@ -20,16 +20,108 @@ function stopGrid(){
     $('find-camera').value=''
   }
 }
+let slots=[],chosen=-1,fill=false
+function highlight(){
+  const cam=slots[chosen]
+  $('cell-name').textContent=cam?.name||(chosen>=0?'Chọn camera cho ô '+(chosen+1):'Chọn ô để đổi camera')
+  for(const id of ['focus-cell','play-cell','close-cell'])$(id).disabled=!cam
+  document.querySelectorAll('.tile').forEach(t=>t.classList.toggle('picked',Number(t.dataset.slot)===chosen))
+  cameraList()
+}
+function pick(index){
+  chosen=chosen===index?-1:index
+  highlight()
+  if(!slots[index])showRail()
+}
+function showRail(){
+  $('app').classList.remove('hide-rail')
+  if(window.innerWidth<760)$('rail').scrollIntoView({block:'nearest'})
+}
+function assign(camera){
+  if(selected){
+    if(currentMode==='replay'&&reviewSize>1)return assignReview(camera)
+    history.replaceState(history.state,'','#camera='+camera.key)
+    return enter(camera,currentMode)
+  }
+  const existing=slots.indexOf(camera)
+  let dest=chosen
+  if(dest<0)dest=existing>=0?existing:slots.findIndex(c=>!c)
+  if(dest<0)dest=slots.length
+  if(existing>=0&&existing!==dest)slots[existing]=slots[dest]||null
+  slots[dest]=camera
+  chosen=dest
+  pageIndex=Math.floor(dest/(size*size))
+  renderCameras()
+  window.scrollTo(0,0)
+}
+function removeCell(index){
+  slots[index]=null
+  chosen=-1
+  renderCameras()
+}
+function showReview(){
+  const cam=selected||slots[chosen]||slots.slice(pageIndex*size*size,(pageIndex+1)*size*size).find(Boolean)||catalog.cameras[0]
+  if(!cam)return
+  if(selected)return chooseMode('replay')
+  history.pushState({camera:true},'','#camera='+cam.key)
+  enter(cam,'replay')
+}
+$('review').onclick=$('play-cell').onclick=showReview
+$('focus-cell').onclick=()=>openLive(slots[chosen])
+$('close-cell').onclick=()=>removeCell(chosen)
+$('reset-grid').onclick=()=>{slots=catalog.cameras.slice();chosen=-1;pageIndex=0;renderCameras()}
+$('fit').onclick=()=>{
+  fill=!fill
+  $('app').classList.toggle('fill',fill)
+  $('fit').textContent=fill?'Lấp đầy':'Tỷ lệ gốc'
+}
+$('toggle-list').onclick=()=>{
+  if(window.innerWidth<760&&window.innerHeight>window.innerWidth)showRail()
+  else $('app').classList.toggle('hide-rail')
+}
+$('full').onclick=async()=>{
+  if(document.fullscreenElement)return document.exitFullscreen()
+  if(document.documentElement.requestFullscreen){
+    try{return await document.documentElement.requestFullscreen()}catch{}
+  }
+  const enabled=document.body.classList.toggle('immersive')
+  $('full').textContent=enabled?'Thu nhỏ':'Toàn màn hình'
+}
+document.addEventListener?.('fullscreenchange',()=>{$('full').textContent=document.fullscreenElement?'Thu nhỏ':'Toàn màn hình'})
+function activate(tile,index,camera){
+  tile.dataset.slot=index
+  tile.draggable=!!camera
+  tile.ondragstart=e=>e.dataTransfer.setData('text/camera',camera.key)
+  tile.ondragover=e=>e.preventDefault()
+  tile.ondrop=e=>{
+    e.preventDefault()
+    const cam=catalog.cameras.find(c=>c.key===e.dataTransfer.getData('text/camera'))
+    if(cam){chosen=index;assign(cam)}
+  }
+  let last=0
+  tile.onclick=e=>{
+    const now=Date.now()
+    if(camera&&(e.detail===2||now-last<350)){chosen=index;openLive(camera);return}
+    last=now
+    pick(index)
+  }
+  tile.oncontextmenu=e=>{e.preventDefault();chosen=index;highlight();if(camera)showReview()}
+}
+
 function cameraList(){
-  const query=$('find-camera').value.trim().toLocaleLowerCase('vi')
+  const query=($('find-camera').value||'').trim().toLocaleLowerCase('vi')
   const list=$('camera-list')
   list.replaceChildren()
   catalog.cameras.forEach((camera,index)=>{
     if(!camera.name.toLocaleLowerCase('vi').includes(query))return
     const b=document.createElement('button')
     b.textContent=camera.name
-    b.className=Math.floor(index/(size*size))===pageIndex?'visible-camera':''
-    b.onclick=()=>openLive(camera)
+    b.className=Math.floor(slots.indexOf(camera)/(size*size))===pageIndex?'visible-camera':''
+    b.classList.toggle('current',selected===camera||(!selected&&slots[chosen]===camera))
+    b.draggable=true
+    b.ondragstart=e=>e.dataTransfer.setData('text/camera',camera.key)
+    b.onclick=()=>assign(camera)
+    b.oncontextmenu=e=>{e.preventDefault();if(selected){enter(camera,'replay')}else{history.pushState({camera:true},'','#camera='+camera.key);enter(camera,'replay')}}
     list.append(b)
   })
   if(!list.children.length)list.append(empty('Không tìm thấy camera'))
@@ -92,8 +184,9 @@ function renderCameras(){
   const root=$('cameras')
   root.replaceChildren()
   if(!catalog||document.hidden||selected)return
+  $('app').classList.remove('reviewing')
   const capacity=size*size
-  const total=catalog.cameras.length
+  const total=slots.length
   const pages=Math.ceil(total/capacity)
   pageIndex=Math.max(0,Math.min(pageIndex,pages-1))
   $('pager').hidden=pages<2
@@ -104,11 +197,20 @@ function renderCameras(){
   root.dataset.size=size
   cameraList()
   if(!total){root.append(empty('Chưa có camera được cấp quyền'));return}
-  const cams=catalog.cameras.slice(pageIndex*capacity,(pageIndex+1)*capacity)
+  const cams=Array.from({length:capacity},(_,j)=>slots[pageIndex*capacity+j])
   const params=new URLSearchParams()
-  const tiles=cams.map(camera=>{
-    params.append('key',camera.key)
+  const tiles=[]
+  cams.forEach((camera,j)=>{
     const tile=document.createElement('button')
+    activate(tile,pageIndex*capacity+j,camera)
+    if(!camera){
+      tile.className='tile blank'
+      tile.textContent='+'
+      tile.setAttribute('aria-label','Thêm camera')
+      root.append(tile)
+      return
+    }
+    params.append('key',camera.key)
     tile.className='tile'
     tile.title=camera.name
     const img=document.createElement('img')
@@ -118,13 +220,15 @@ function renderCameras(){
     const state=document.createElement('small')
     state.textContent='Đang kết nối…'
     tile.append(img,state,label)
-    tile.onclick=()=>openLive(camera)
+    img.draggable=false
     root.append(tile)
-    return {img,state,at:Date.now(),url:null}
+    tiles.push({img,state,at:Date.now(),url:null})
   })
+  highlight()
   grid=new AbortController()
   const signal=grid.signal
   watchRecent(signal)
+  if(!tiles.length)return
   const timer=setInterval(()=>{
     for(const t of tiles)if(Date.now()-t.at>9000)t.state.textContent='Mất tín hiệu'
   },1500)
@@ -133,7 +237,7 @@ function renderCameras(){
     for(const t of tiles)if(t.url)URL.revokeObjectURL(t.url)
   })
   readGrid(params,tiles,signal).catch(()=>{
-    if(!signal.aborted)setTimeout(()=>{if(!signal.aborted)renderCameras()},3000)
+  if(!signal.aborted)setTimeout(()=>{if(!signal.aborted)renderCameras()},3000)
   })
 }
 async function readGrid(params,tiles,signal){
@@ -175,14 +279,14 @@ async function readGrid(params,tiles,signal){
   }finally{await reader.cancel().catch(()=>{})}
 }
 document.querySelectorAll('[data-size]').forEach(button=>button.onclick=()=>{
-  const first=pageIndex*size*size
+  const first=chosen>=0?chosen:pageIndex*size*size
   size=+button.dataset.size
   pageIndex=Math.floor(first/(size*size))
   try{localStorage.cvSize=size}catch{}
   renderCameras()
 })
-$('prev').onclick=()=>{pageIndex--;renderCameras()}
-$('next').onclick=()=>{pageIndex++;renderCameras()}
+$('prev').onclick=()=>{chosen=-1;pageIndex--;renderCameras()}
+$('next').onclick=()=>{chosen=-1;pageIndex++;renderCameras()}
 window.addEventListener('pagehide',stopGrid)
 window.addEventListener('pageshow',()=>{if(catalog&&!grid)renderCameras()})
 window.addEventListener('visibilitychange',()=>{if(catalog)renderCameras()})
@@ -190,6 +294,147 @@ window.addEventListener('visibilitychange',()=>{if(catalog)renderCameras()})
 
 function empty(message){const item=document.createElement('div');item.className='empty';item.textContent=message;return item}
 function row(title,subtitle,action){const button=document.createElement('button');button.className='row';const text=document.createElement('span');const strong=document.createElement('strong');strong.textContent=title;const small=document.createElement('small');small.textContent=subtitle;text.append(strong,small);const arrow=document.createElement('span');arrow.className='arrow';arrow.textContent='›';button.append(text,arrow);button.onclick=action;return button}
+let reviewSize=1, reviewPick=0, reviewSlots=[], together=true, compareTask=null
+function stopComparisons(){
+  compareTask?.abort()
+  compareTask=null
+  document.querySelectorAll('.comparison').forEach(el=>el.remove())
+  $('screens').classList.remove('focused')
+  $('screens').dataset.count='1'
+}
+function toggleReviewFocus(){
+  if(reviewSize>1)$('screens').classList.toggle('focused')
+  else $('full').onclick()
+}
+function assignReview(camera){
+  if(reviewPick===0){
+    const other=reviewSlots.indexOf(camera)
+    if(other>0)reviewSlots[other]=selected
+    selected=camera
+    reviewSlots[0]=camera
+    $('camera-name').textContent=camera.name
+    history.replaceState(history.state,'','#camera='+camera.key)
+    cameraList()
+    const at=point
+    switchMode('replay',null,at)
+    return
+  }
+  const other=reviewSlots.indexOf(camera)
+  if(other===0){pickReview(0);return}
+  if(other>0)reviewSlots[other]=reviewSlots[reviewPick]
+  reviewSlots[reviewPick]=camera
+  compareAt(point)
+}
+function pickReview(i){
+  reviewPick=i
+  Array.from($('screens').children).forEach((el,j)=>el.classList.toggle('picked',i===j))
+}
+function compareAt(time){
+  if(currentMode!=='replay'||reviewSize===1)return
+  const focused=$('screens').classList.contains('focused')
+  stopComparisons()
+  compareTask=new AbortController()
+  const {signal}=compareTask
+  const day=$('replay-day').value
+  const screens=$('screens')
+  screens.dataset.count=reviewSize
+  for(let i=1;i<reviewSize*reviewSize;i++){
+    const camera=reviewSlots[i]
+    const cell=document.createElement('button')
+    cell.className='comparison'
+    cell.onclick=()=>{pickReview(i);if(!camera)showRail()}
+    cell.ondblclick=toggleReviewFocus
+    const caption=document.createElement('span')
+    caption.textContent=camera?.name||'Chọn camera'
+    const note=document.createElement('small')
+    note.textContent=camera?'Đang tải…':'+'
+    cell.append(caption,note)
+    screens.append(cell)
+    if(!camera)continue
+    const video=document.createElement('video')
+    video.muted=true
+    video.playsInline=true
+    cell.append(video)
+    let url,begin
+    signal.addEventListener('abort',()=>{
+      video.pause()
+      if(url)URL.revokeObjectURL(url)
+    })
+    async function load(at){
+      try{
+        const frames=await request('/timeline/'+camera.key+'/'+day,{signal})
+        const part=frames.findLast(f=>f.start<=at&&at<f.end)
+        if(!part){note.textContent='Không có bản ghi';return}
+        begin=Math.floor(at)
+        const res=await fetch(api+'/videos/'+camera.key+'/'+day+'/'+part.id+'?tile=1&offset='+(begin-part.start),{signal})
+        if(!res.ok)throw Error()
+        const blob=await res.blob()
+        if(signal.aborted)return
+        if(url)URL.revokeObjectURL(url)
+        video.src=url=URL.createObjectURL(blob)
+        video.playbackRate=Number($('speed').value)||1
+        video.onloadedmetadata=()=>{
+          if(signal.aborted)return
+          note.textContent=''
+          const master=$('player-media').firstElementChild
+          if(together&&point>begin&&point-begin<video.duration)video.currentTime=point-begin
+          if(!together||!master?.paused)video.play().catch(()=>{})
+        }
+        video.onerror=()=>{note.textContent='Không phát được'}
+        video.onended=()=>{
+          if(!signal.aborted)load(Math.max(begin+1,Math.round(begin+video.duration),together?Math.floor(point):0))
+        }
+        video.ontimeupdate=()=>{
+          caption.textContent=camera.name+' · '+clock(begin+video.currentTime)
+          if(together&&!drag&&Math.abs(begin+video.currentTime-point)>.65&&point>=begin&&point<begin+video.duration-.2)
+            video.currentTime=point-begin
+        }
+      }catch{if(!signal.aborted)note.textContent='Không tải được'}
+    }
+    load(Math.min(time,(segments.at(-1)?.end??86401)-.1))
+  }
+  pickReview(reviewPick)
+  screens.classList.toggle('focused',focused)
+}
+function followPlayback(paused){
+  $('pause').textContent=paused?'Phát':'Tạm dừng'
+  if(together)document.querySelectorAll('.comparison video').forEach(v=>{
+    if(paused)v.pause()
+    else if(v.readyState)v.play().catch(()=>{})
+  })
+}
+$('stage').onclick=()=>pickReview(0)
+$('review-size').onchange=()=>{
+  stopComparisons()
+  reviewSize=Number($('review-size').value)
+  reviewPick=0
+  reviewSlots=[selected,...catalog.cameras.filter(c=>c!==selected)].slice(0,reviewSize*reviewSize)
+  compareAt(point)
+}
+$('sync').onclick=()=>{
+  together=!together
+  $('sync').setAttribute('aria-pressed',together)
+  $('sync').textContent=together?'Đồng bộ':'Độc lập'
+  if(together)compareAt(point)
+}
+$('pause').onclick=()=>{
+  const video=!together&&reviewPick?$('screens').children[reviewPick]?.querySelector('video'):$('player-media').firstElementChild
+  if(video?.paused)video.play().catch(()=>{})
+  else video?.pause()
+}
+$('speed').onchange=()=>{
+  const speed=Number($('speed').value)
+  document.querySelectorAll('#screens video').forEach(v=>{if(together||v.closest('.picked'))v.playbackRate=speed})
+}
+$('seek-go').onclick=()=>{
+  if($('seek-clock').value)seekTime(parseTime($('seek-clock').value))
+}
+$('export-open').onclick=()=>{
+  $('trim').hidden=!$('trim').hidden
+  draw()
+  if(!$('trim').hidden){setCut();$('trim').scrollIntoView({block:'nearest'})}
+}
+
 let selected=null, currentMode='live', task=null
 const modes=['replay','events','ptz']
 const statusText=text=>$('player-status').textContent=text
@@ -204,6 +449,7 @@ function clearMedia(){
   $('player-media').replaceChildren()
 }
 function resetView(){
+  stopComparisons()
   task?.abort()
   clearMedia()
   selected=null
@@ -218,6 +464,12 @@ function openLive(camera){
 function enter(camera,mode='live',clipId=null){
   stopGrid()
   selected=camera
+  reviewSize=1
+  reviewPick=0
+  $('review-size').value='1'
+  chosen=slots.indexOf(camera)
+  if(chosen>=0)pageIndex=Math.floor(chosen/(size*size))
+  cameraList()
   $('live-page').hidden=true
   $('player').hidden=false
   $('camera-name').textContent=camera.name
@@ -234,7 +486,10 @@ function play(path,title){
   video.muted=true
   video.playsInline=true
   video.onerror=()=>statusText('Không phát được video. Hãy chọn lại hoặc đăng nhập lại.')
+  video.onplay=()=>followPlayback(false)
+  video.onpause=()=>followPlayback(true)
   video.src=api+path
+  video.playbackRate=Number($('speed').value)||1
   $('player-media').append(video)
   return video
 }
@@ -258,7 +513,7 @@ const parseTime=value=>value.split(':').reduce((sum,v,i)=>sum+Number(v)*[3600,60
 try{$('axis').value=localStorage.cvAxis||'auto'}catch{}
 function layoutTime(){
   const axis=$('axis').value
-  vertical=axis==='y'||(axis==='auto'&&window.innerWidth>window.innerHeight&&window.innerWidth>=640)
+  vertical=axis==='y'||(axis==='auto'&&window.innerWidth>window.innerHeight&&window.innerWidth>=640&&window.innerWidth<1100)
   $('timeline').classList.toggle('vertical',vertical)
   draw()
 }
@@ -302,12 +557,13 @@ function draw(){
     rect(pos(s.start),18,Math.max(1,pos(s.end)-pos(s.start)),25,'#39c7bb')
   }
   const from=parseTime($('cut-start').value)
-  if($('cut-start').value)rect(pos(from),9,Number($('minutes').value)*60*length/span,6,'#f6b95b')
+  if(!$('trim').hidden&&$('cut-start').value)rect(pos(from),9,Number($('minutes').value)*60*length/span,6,'#f6b95b')
   rect(length/2-1,0,2,68,'#fff')
   $('at').textContent=clock(point)
+  if(document.activeElement!==$('seek-clock'))$('seek-clock').value=clock(point)
   ticks.setAttribute('aria-valuenow',Math.floor(point))
   ticks.setAttribute('aria-valuetext',clock(point))
-  $('span-label').textContent='Đoạn cắt  ·  '+(span>=3600?span/3600+' giờ':span/60+' phút')
+  $('span-label').textContent=($('trim').hidden?'Khoảng xem':'Đoạn cắt')+'  ·  '+(span>=3600?span/3600+' giờ':span/60+' phút')
   $('zoom-out').disabled=scaleIndex===widths.length-1
   $('zoom-in').disabled=scaleIndex===0
 }
@@ -323,6 +579,7 @@ $('cut-start').oninput=draw
 function seekTime(time,manual=true){
   point=clampTime(time)
   if(manual)setCut()
+  if(together||!compareTask)compareAt(point)
   draw()
   const s=segments.findLast(s=>s.start<=point&&point<s.end)
   if(!s){
@@ -334,7 +591,7 @@ function seekTime(time,manual=true){
   const video=$('player-media').firstElementChild
   video.ontimeupdate=()=>{
     if(!drag&&video===$('player-media').firstElementChild){
-      point=Math.min(86399,begin+video.currentTime)
+      point=Math.min(86399,s.end-.001,begin+video.currentTime)
       draw()
     }
   }
@@ -369,12 +626,15 @@ ticks.onkeydown=e=>{
   e.preventDefault()
   seekTime(point+(['ArrowLeft','ArrowUp'].includes(e.key)?-1:1)*(e.shiftKey?60:1))
 }
-function startTime(items){
+function startTime(items,at){
   segments=items
-  if(!items.length)return statusText('Không có bản ghi trong ngày này.')
+  if(!items.length){
+    compareAt(at??point)
+    return statusText('Không có bản ghi trong ngày này.')
+  }
   $('timeline').hidden=false
   scaleIndex=items.at(-1).end-items[0].start<600?1:3
-  point=items.at(-1).start
+  point=at??items.at(-1).start
   layoutTime()
   seekTime(point)
 }
@@ -406,11 +666,14 @@ $('trim').onsubmit=async e=>{
   finally{if(!signal.aborted)button.disabled=false}
 }
 
-async function switchMode(mode,clipId=null){
+async function switchMode(mode,clipId=null,at=null){
+  stopComparisons()
+  $('trim').hidden=true
   task?.abort()
   task=new AbortController()
   const {signal}=task
   currentMode=mode
+  $('app').classList.toggle('reviewing',mode==='replay')
   segments=[]
   drag=null
   $('timeline').hidden=true
@@ -468,7 +731,7 @@ async function switchMode(mode,clipId=null){
     let items=await request(base,{signal})
     if(signal.aborted)return
     if(events)items=items.filter(item=>item.key===key)
-    else return startTime(items)
+    else return startTime(items,at)
     const first=clipId?items.find(item=>item.id===clipId):items[0]
     if(!first)return statusText(events?'Camera này chưa có clip khả dụng.':'Không có bản ghi trong ngày này.')
     for(const item of items){
@@ -509,6 +772,8 @@ $('back').onclick=()=>{
   history.replaceState(null,'',location.pathname)
   openFromUrl()
 }
+$('home').onclick=()=>{if(selected)$('back').onclick()}
+$('stage').ondblclick=()=>{if(currentMode==='live')$('back').onclick();else toggleReviewFocus()}
 async function openFromUrl(){
   if(!catalog)return
   resetView()
