@@ -61,7 +61,7 @@
 <dialog id="edit-label"><form id="label-form"><h2>Sửa tên camera</h2><label>Tên hiển thị<input id="new-label" maxlength="64" required></label><p id="name-error" role="alert"></p><button type="button" class="soft" id="cancel-name">Hủy</button> <button class="primary">Lưu tên</button></form></dialog>
 <dialog id="stay-panel"><div class="section-title"><h2>StayView</h2><button id="stay-close" class="soft">Đóng</button></div>
 <p>Ai có link đều xem trực tiếp được trang lưới hiện tại trong 30 ngày. Thay đổi cấu hình máy chủ có thể làm link hết hiệu lực sớm.</p>
-<form id="stay-form"><label>Tên bố cục<input id="stay-name" maxlength="60" placeholder="Ví dụ: Sảnh chính" required></label><button class="primary">Tạo link từ lưới hiện tại</button></form>
+<form id="stay-form"><label>Tên bố cục<input id="stay-name" maxlength="60" placeholder="Ví dụ: Sảnh chính" required></label><label>Thời hạn<select id="stay-duration"><option value="30">30 ngày</option><option value="forever">Vĩnh viễn</option></select></label><small>Ai có link đều xem được lưới này. Có thể thu hồi link bất cứ lúc nào.</small><button class="primary">Tạo link từ lưới hiện tại</button></form>
 <div id="stay-output" hidden><input id="stay-url" readonly aria-label="Đường dẫn StayView"><button id="copy-stay" class="soft">Sao chép link</button></div>
 <p id="stay-message" role="status"></p><div id="stay-list"></div></dialog>
 <p id="stay-error" hidden></p>

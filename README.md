@@ -27,6 +27,6 @@ Nếu đã tích hợp bản trước, cập nhật các tệp mobile, thêm Mob
 
 ## StayView
 
-Đăng nhập quản trị, sắp xếp trang lưới trực tiếp, mở StayView, đặt tên và tạo link. Dán nguyên link gồm #stay= vào URL của hồ sơ StayView, tắt Auto Login. Link cho phép xem trang lưới đã chọn trong tối đa 30 ngày. Giữ bí mật link và thu hồi trong mục StayView khi cần. Khi đổi bố cục hãy tạo link mới. Nếu địa chỉ là localhost thì mở trên cùng máy đang chạy trình xem.
+Đăng nhập quản trị, sắp xếp trang lưới trực tiếp, mở StayView, đặt tên và tạo link. Dán nguyên link gồm #stay= vào URL của hồ sơ StayView, tắt Auto Login. Link cho phép xem trang lưới đã chọn trong 30 ngày (mặc định) hoặc vĩnh viễn tùy lựa chọn khi tạo. Link vĩnh viễn không hết hạn theo thời gian, vẫn phụ thuộc vào quyền quản trị và phiên bản cấu hình máy chủ. Giữ bí mật link và thu hồi trong mục StayView khi cần. Khi đổi bố cục hãy tạo link mới. Nếu địa chỉ là localhost thì mở trên cùng máy đang chạy trình xem.
 
 Nhấp chuột phải vào camera để sửa tên hiển thị. Tên được lưu theo tài khoản Windows chạy trình xem hoặc máy chủ và giữ nguyên thư mục ghi hình.

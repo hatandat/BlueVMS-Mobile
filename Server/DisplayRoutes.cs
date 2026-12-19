@@ -4,8 +4,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 sealed partial class Node{
-    record DisplayLayout(string Name,int Size,bool Fill,string?[] Keys);
-    record DisplayGrant(string Owner,string Version,DateTimeOffset Until,DisplayLayout Layout);
+    record DisplayLayout(string Name,int Size,bool Fill,string?[] Keys,bool Permanent=false);
+    record DisplayGrant(string Owner,string Version,DateTimeOffset? Until,DisplayLayout Layout);
     record LabelEdit(string Name);
     readonly Lock displayGate=new();
     readonly Dictionary<string,CancellationTokenSource> screens=[];
@@ -37,7 +37,7 @@ sealed partial class Node{
             var keys=layout.Keys.OfType<string>().ToArray();
             if(keys.Length==0||keys.Distinct().Count()!=keys.Length||keys.Any(k=>MobileAllowed(ctx,k)==null))return Results.BadRequest();
             var secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            var grant=new DisplayGrant(owner,state.Version,DateTimeOffset.UtcNow.AddDays(30),layout);
+            var grant=new DisplayGrant(owner,state.Version,layout.Permanent?null:DateTimeOffset.UtcNow.AddDays(30),layout);
             lock(displayGate){
                 Directory.CreateDirectory(Displays);
                 File.WriteAllBytes(GrantPath(Digest(secret)),ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(grant),null,DataProtectionScope.CurrentUser));
@@ -52,7 +52,7 @@ sealed partial class Node{
                 Directory.CreateDirectory(Displays);
                 return Results.Ok(Directory.EnumerateFiles(Displays,"*.dat").Select(f=>Path.GetFileNameWithoutExtension(f))
                     .Select(id=>(id,g:GrantFor(id))).Where(x=>x.g?.Owner==owner)
-                    .Select(x=>new{x.id,x.g!.Layout.Name,x.g.Until,active=x.g.Version==state.Version&&x.g.Until>DateTimeOffset.UtcNow}).ToArray());
+                    .Select(x=>new{x.id,x.g!.Layout.Name,x.g.Until,active=x.g.Version==state.Version&&(x.g.Until==null||x.g.Until>DateTimeOffset.UtcNow)}).ToArray());
             }
         });
         app.MapDelete("/mobile/api/displays/{id}",(HttpContext ctx,string id)=>{
@@ -90,9 +90,9 @@ sealed partial class Node{
             }
             if(action!="grid"||!ctx.Request.Query["key"].SequenceEqual(keys)){ctx.Response.StatusCode=403;return;}
             using var cancel=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted,state.End.Token,revoke);
-            cancel.CancelAfter(TimeSpan.FromSeconds(Math.Max(1,(grant.Until-DateTimeOffset.UtcNow).TotalSeconds)));
+            if(grant.Until is {} until)cancel.CancelAfter(TimeSpan.FromSeconds(Math.Max(1,(until-DateTimeOffset.UtcNow).TotalSeconds)));
             ctx.RequestAborted=cancel.Token;
-            ctx.Items["session"]=new Session(grant.Owner,grant.Until.UtcDateTime);
+            ctx.Items["session"]=new Session(grant.Owner,grant.Until?.UtcDateTime??DateTime.MaxValue);
             try{await GridStream(ctx);}catch{ctx.Abort();}
         });
     }

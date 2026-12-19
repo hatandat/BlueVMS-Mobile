@@ -886,7 +886,7 @@ async function listDisplays(){
   for(const entry of entries){
     const line=document.createElement('div')
     const title=document.createElement('span')
-    title.textContent=entry.name+' · '+(entry.active?'Hết hạn '+formatDate(entry.until):'Đã hết hạn')
+    title.textContent=entry.name+' · '+(!entry.active?'Không còn hiệu lực':entry.until?'Hết hạn '+formatDate(entry.until):'Vĩnh viễn')
     const remove=document.createElement('button')
     remove.className='soft'
     remove.textContent='Thu hồi'
@@ -907,6 +907,7 @@ $('stay-open').onclick=()=>{
   $('stay-output').hidden=true
   $('stay-message').textContent=''
   $('stay-name').value='Trang '+(pageIndex+1)+' · '+size+'×'+size
+  $('stay-duration').value='30'
   $('stay-panel').showModal()
   listDisplays().catch(()=>$('stay-message').textContent='Không đọc được danh sách link.')
 }
@@ -916,7 +917,7 @@ $('stay-form').onsubmit=async e=>{
   e.preventDefault()
   const keys=Array.from({length:size*size},(_,i)=>slots[pageIndex*size*size+i]?.key||null)
   try{
-    const grant=await sendEdit('/displays',{name:$('stay-name').value.trim(),size,fill,keys})
+    const grant=await sendEdit('/displays',{name:$('stay-name').value.trim(),size,fill,keys,permanent:$('stay-duration').value==='forever'})
     $('stay-url').value=location.origin+'/mobile/assets/index.html#stay='+grant.secret
     $('stay-output').hidden=false
     $('stay-message').textContent='Sao chép ngay và dán vào URL của hồ sơ StayView. Link chỉ hiện một lần.'
@@ -929,7 +930,16 @@ $('copy-stay').onclick=async()=>{
   catch{$('stay-message').textContent='Nhấn Ctrl+C để sao chép link đã chọn.'}
 }
 const displayHeaders=()=>({'X-Display':displaySecret})
+let displayCheck
+async function verifyDisplay(){
+  try{
+    const res=await fetch('/mobile/display/layout',{method:'POST',headers:displayHeaders(),credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(4500)})
+    if(res.status===401||res.status===403)return displayError()
+  }catch{}
+  displayCheck=setTimeout(verifyDisplay,5000)
+}
 function displayError(){
+  clearTimeout(displayCheck)
   stopGrid()
   $('app').classList.add('hidden')
   $('stay-error').textContent='Link StayView không còn hiệu lực. Hãy tạo link mới từ BlueVMS.'
@@ -951,6 +961,7 @@ async function openDisplay(){
     $('app').classList.remove('hidden')
     $('stay-error').hidden=true
     renderCameras()
+    displayCheck=setTimeout(verifyDisplay,5000)
   }catch{
     $('stay-error').textContent='Đang kết nối lại…'
     $('stay-error').hidden=false
