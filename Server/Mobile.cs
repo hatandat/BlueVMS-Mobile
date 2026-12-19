@@ -81,6 +81,7 @@ sealed partial class Node{
         }
     }
     void MobileRoutes(WebApplication app){
+        DisplayRoutes(app);
         app.MapGet("/mobile/api/grid",GridStream);
         app.MapPost("/mobile/api/export/{key}/{day}",ExportMobile);
         app.MapGet("/mobile/api/timeline/{key}/{day}",(HttpContext ctx,string key,string day)=>{
@@ -93,8 +94,8 @@ sealed partial class Node{
         app.MapGet("/mobile/api/catalog",(HttpContext ctx)=>{
             var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
             var rows=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c))
-                .Select(c=>new ChannelInfo(ChannelId.Of(c.Key),c.Name,c.Server,c.Sub!="",state.Data.Policy.Allowed(user,c,true)&&c.Mode!="Disabled")).ToArray();
-            return Results.Ok(new{server=Environment.MachineName,cameras=rows,clips=state.Data.Settings.Clips,ptz=state.Data.Policy.Accounts[user].Admin});
+                .Select(c=>new ChannelInfo(ChannelId.Of(c.Key),CameraLabels.Get(c),c.Server,c.Sub!="",state.Data.Policy.Allowed(user,c,true)&&c.Mode!="Disabled")).ToArray();
+            return Results.Ok(new{server=Environment.MachineName,cameras=rows,clips=state.Data.Settings.Clips,ptz=state.Data.Policy.Accounts[user].Admin,now=DateTimeOffset.Now});
         });
         app.MapPost("/mobile/api/ptz/{key}/{direction}",async (HttpContext ctx,string key,string direction)=>{
             var state=(State)ctx.Items["state"]!;
@@ -135,7 +136,7 @@ sealed partial class Node{
         app.MapGet("/mobile/api/clips",(HttpContext ctx)=>{
             var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
             var allowed=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c,true))
-                .ToDictionary(c=>EventClip.Identity(c.Key),c=>c.Name);
+                .ToDictionary(c=>EventClip.Identity(c.Key),CameraLabels.Get);
             var keys=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c,true))
                 .ToDictionary(c=>EventClip.Identity(c.Key),c=>ChannelId.Of(c.Key));
             var clips=EventClip.Load(Path.Combine(Folder,"Clips"),allowed,false);

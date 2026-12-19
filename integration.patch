@@ -14,7 +14,7 @@
          app.Use(async (ctx,next)=>{
              ctx.Response.Headers.CacheControl="no-store";
 -            if(ctx.Request.Path=="/login"){await next();return;}
-+            if(ctx.Request.Path=="/login"||ctx.Request.Path=="/mobile/login"||ctx.Request.Path=="/mobile"||ctx.Request.Path=="/mobile/"||ctx.Request.Path.StartsWithSegments("/mobile/assets")){await next();return;}
++            if(ctx.Request.Path=="/login"||ctx.Request.Path=="/mobile/login"||ctx.Request.Path=="/mobile"||ctx.Request.Path=="/mobile/"||ctx.Request.Path.StartsWithSegments("/mobile/assets")||ctx.Request.Path.StartsWithSegments("/mobile/display")){await next();return;}
              var state=current;
              string auth=ctx.Request.Headers.Authorization.ToString();
 -            if(state==null||!auth.StartsWith("Bearer ")||!state.Sessions.TryGetValue(Digest(auth[7..]),out var session)||session.Expires<=DateTime.UtcNow){
@@ -30,10 +30,11 @@
              if(Current(ctx).Sessions.TryRemove(Digest(ctx.Request.Headers.Authorization.ToString()[7..]),out var session)){session.End.Cancel();Store(Current(ctx));}
 --- a/Server/CameraView.Server.csproj
 +++ b/Server/CameraView.Server.csproj
-@@ -9,4 +9,6 @@
+@@ -9,4 +9,7 @@
  <ItemGroup>
  <FrameworkReference Include="Microsoft.AspNetCore.App"/>
 +<Compile Include="../Ptz.cs"/>
++<Compile Include="../CameraLabels.cs"/>
 +<EmbeddedResource Include="Mobile\*" LogicalName="Mobile.%(Filename)%(Extension)" />
  <Reference Include="System.ServiceProcess.ServiceController" HintPath="$(MSBuildSDKsPath)/../runtimes/win/lib/net10.0/System.ServiceProcess.ServiceController.dll"/>
  <Compile Include="../Shared.cs;../StreamWorker.cs;../Remote.cs;../Events.cs;../EventClip.cs;../StorageTransfer.cs;../StorageHealth.cs"/>

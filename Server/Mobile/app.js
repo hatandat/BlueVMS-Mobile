@@ -5,7 +5,7 @@ const formatDate=value=>new Date(value).toLocaleString('vi-VN',{dateStyle:'short
 const errorText=error=>error?.message||'Không kết nối được máy chủ';
 async function request(path,options={}){const response=await fetch(api+path,{credentials:'same-origin',cache:'no-store',...options});if(response.status===401){showLogin();throw Error('Phiên đăng nhập đã hết hạn')}if(!response.ok)throw Error('Lỗi máy chủ '+response.status);return response.status===204?null:response.json()}
 function showLogin(){catalog=null;stopGrid();pageIndex=0;$('login').classList.remove('hidden');$('app').classList.add('hidden');$('logout').classList.add('hidden');resetView();$('cameras').replaceChildren()}
-function showApp(){ slots=catalog.cameras.slice();chosen=-1; $('login').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');$('server').textContent=catalog.server;$('camera-count').textContent=catalog.cameras.length+' kênh';openFromUrl() }
+function showApp(){ serverClock(catalog.now);$('stay-open').hidden=!catalog.ptz; slots=catalog.cameras.slice();chosen=-1; $('login').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');$('server').textContent=catalog.server;$('camera-count').textContent=catalog.cameras.length+' kênh';openFromUrl() }
 async function boot(){try{catalog=await request('/catalog');showApp()}catch{showLogin()}}
 $('login-form').addEventListener('submit',async event=>{event.preventDefault();$('login-error').textContent='';try{const response=await fetch('/mobile/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('username').value,password:$('password').value})});if(!response.ok)throw Error(response.status===401?'Tài khoản hoặc mật khẩu không đúng':'Không đăng nhập được');$('password').value='';await boot()}catch(error){$('login-error').textContent=errorText(error)}});
 $('logout').onclick=async()=>{try{const registration=await navigator.serviceWorker?.getRegistration();const subscription=await registration?.pushManager.getSubscription();if(subscription){await request('/push-remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(subscription.toJSON())});await subscription.unsubscribe()}}catch{}try{await request('/logout',{method:'POST'})}catch{}showLogin()};
@@ -105,7 +105,7 @@ function activate(tile,index,camera){
     last=now
     pick(index)
   }
-  tile.oncontextmenu=e=>{e.preventDefault();chosen=index;highlight();if(camera)showReview()}
+  tile.oncontextmenu=e=>{e.preventDefault();chosen=index;highlight();if(camera)contextFor(e,camera)}
 }
 
 function cameraList(){
@@ -121,7 +121,7 @@ function cameraList(){
     b.draggable=true
     b.ondragstart=e=>e.dataTransfer.setData('text/camera',camera.key)
     b.onclick=()=>assign(camera)
-    b.oncontextmenu=e=>{e.preventDefault();if(selected){enter(camera,'replay')}else{history.pushState({camera:true},'','#camera='+camera.key);enter(camera,'replay')}}
+    b.oncontextmenu=e=>contextFor(e,camera)
     list.append(b)
   })
   if(!list.children.length)list.append(empty('Không tìm thấy camera'))
@@ -202,7 +202,8 @@ function renderCameras(){
   const tiles=[]
   cams.forEach((camera,j)=>{
     const tile=document.createElement('button')
-    activate(tile,pageIndex*capacity+j,camera)
+    if(!displaySecret)activate(tile,pageIndex*capacity+j,camera)
+    else tile.tabIndex=-1
     if(!camera){
       tile.className='tile blank'
       tile.textContent='+'
@@ -219,7 +220,7 @@ function renderCameras(){
     label.textContent=camera.name
     const state=document.createElement('small')
     state.textContent='Đang kết nối…'
-    tile.append(img,state,label)
+    tile.append(img,state,label,document.createElement('time'))
     img.draggable=false
     root.append(tile)
     tiles.push({img,state,at:Date.now(),url:null})
@@ -227,7 +228,8 @@ function renderCameras(){
   highlight()
   grid=new AbortController()
   const signal=grid.signal
-  watchRecent(signal)
+  refreshClock()
+  if(!displaySecret)watchRecent(signal)
   if(!tiles.length)return
   const timer=setInterval(()=>{
     for(const t of tiles)if(Date.now()-t.at>9000)t.state.textContent='Mất tín hiệu'
@@ -241,7 +243,8 @@ function renderCameras(){
   })
 }
 async function readGrid(params,tiles,signal){
-  const response=await fetch(api+'/grid?'+params,{signal,cache:'no-store'})
+  const response=displaySecret?await fetch('/mobile/display/grid?'+params,{method:'POST',headers:displayHeaders(),credentials:'omit',signal,cache:'no-store'}):await fetch(api+'/grid?'+params,{signal,cache:'no-store'})
+  if(displaySecret&&[401,403].includes(response.status))return displayError()
   if(response.status===401)return showLogin()
   if(!response.ok)throw Error('grid')
   const reader=response.body.getReader()
@@ -385,7 +388,7 @@ function compareAt(time){
           if(!signal.aborted)load(Math.max(begin+1,Math.round(begin+video.duration),together?Math.floor(point):0))
         }
         video.ontimeupdate=()=>{
-          caption.textContent=camera.name+' · '+clock(begin+video.currentTime)
+          caption.textContent=camera.name+' · '+day.split('-').reverse().join('/')+' '+clock(begin+video.currentTime)
           if(together&&!drag&&Math.abs(begin+video.currentTime-point)>.65&&point>=begin&&point<begin+video.duration-.2)
             video.currentTime=point-begin
         }
@@ -589,6 +592,7 @@ function seekTime(time,manual=true){
   const begin=point
   play('/videos/'+selected.key+'/'+$('replay-day').value+'/'+s.id+'?offset='+(begin-s.start),'')
   const video=$('player-media').firstElementChild
+  videoClock(video,$('replay-day').value,begin)
   video.ontimeupdate=()=>{
     if(!drag&&video===$('player-media').firstElementChild){
       point=Math.min(86399,s.end-.001,begin+video.currentTime)
@@ -697,6 +701,7 @@ async function switchMode(mode,clipId=null,at=null){
       $('replay-day').value=day
       const video=play('/clips/'+clip.id,'Sự kiện · '+formatDate(clip.when))
       const start=parseTime(clip.when.slice(11,19))-(clip.beforeMs||0)/1000
+      videoClock(video,day,parseTime(clip.when.slice(11,19))-(clip.beforeMs||0)/1000)
       const items=await request('/timeline/'+key+'/'+day,{signal}).catch(()=>[])
       if(signal.aborted||!items.length)return
       segments=items
@@ -739,7 +744,7 @@ async function switchMode(mode,clipId=null,at=null){
       const choose=()=>{
         mark(button)
         history.replaceState(history.state,'',events?'#clip='+item.id:'#camera='+key)
-        play(base+'/'+item.id,title)
+        videoClock(play(base+'/'+item.id,title),item.when.slice(0,10),parseTime(item.when.slice(11,19))-(item.beforeMs||0)/1000)
       }
       const button=eventRow(item,title,Math.round(item.lengthMs/1000)+' giây',choose)
       list.append(button)
@@ -802,4 +807,160 @@ function decodeKey(value){const base64=value.replace(/-/g,'+').replace(/_/g,'/')
 async function enableNotifications(){if(!catalog?.clips){$('enable-notify').textContent='Cần bật lưu clip';return}if(!('Notification'in window)||!('serviceWorker'in navigator)||!('PushManager'in window)){$('enable-notify').textContent='Không hỗ trợ';return}try{const permission=await Notification.requestPermission();if(permission!=='granted'){$('enable-notify').textContent='Chưa được cấp quyền';return}const registration=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(reject,7000))]);const {key}=await request('/push-key');let subscription=await registration.pushManager.getSubscription();if(subscription&&subscription.options.applicationServerKey&&String(new Uint8Array(subscription.options.applicationServerKey))!==String(decodeKey(key))){await subscription.unsubscribe();subscription=null}if(!subscription)subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:decodeKey(key)});await request('/push',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(subscription.toJSON())});$('enable-notify').textContent='Đã bật thông báo'}catch(error){$('enable-notify').textContent='Thử bật lại';console.error(error)}}
 $('enable-notify').onclick=enableNotifications;
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js',{scope:'/mobile/'}).catch(()=>{});
-window.addEventListener('hashchange',openFromUrl);boot();
+const displaySecret=new URLSearchParams(location.hash.slice(1)).get('stay')
+let timeOffset=0, zoneOffset=0, contextCamera=null
+function serverClock(now){
+  if(!now)return
+  timeOffset=Date.parse(now)-Date.now()
+  const m=now.match(/([+-])(\d\d):(\d\d)$/)
+  zoneOffset=m?(m[1]==='-'?-1:1)*(Number(m[2])*60+Number(m[3]))*60000:0
+}
+function timestamp(date){
+  const iso=date.toISOString()
+  return iso.slice(0,10).split('-').reverse().join('/')+' '+iso.slice(11,19)
+}
+function refreshClock(){
+  const now=timestamp(new Date(Date.now()+timeOffset+zoneOffset))
+  $('wall-time').textContent=now
+  document.querySelectorAll('.tile time').forEach(t=>t.textContent=now)
+  const output=$('video-time')
+  const media=$('player-media').firstElementChild
+  if(!selected||!media){output.textContent='';return}
+  if(media.tagName==='IMG')output.textContent=now
+  else if(media.dataset?.start)output.textContent=timestamp(new Date(Number(media.dataset.start)+Math.round((media.currentTime||0)*1000)))
+  else output.textContent=''
+}
+function videoClock(video,day,seconds){
+  video.dataset.start=String(Date.parse(day+'T00:00:00Z')+seconds*1000)
+  video.addEventListener('timeupdate',refreshClock)
+  refreshClock()
+}
+if(typeof setInterval==='function')setInterval(refreshClock,1000)
+function contextFor(event,camera){
+  event.preventDefault()
+  contextCamera=camera
+  const menu=$('cam-menu')
+  $('menu-title').textContent=camera.name
+  $('menu-name').hidden=!catalog.ptz
+  menu.hidden=false
+  menu.style.left=Math.max(4,Math.min(event.clientX,window.innerWidth-menu.offsetWidth-6))+'px'
+  menu.style.top=Math.max(4,Math.min(event.clientY,window.innerHeight-menu.offsetHeight-6))+'px'
+}
+document.addEventListener?.('pointerdown',e=>{if(!$('cam-menu').contains(e.target))$('cam-menu').hidden=true})
+document.addEventListener?.('keydown',e=>{if(e.key==='Escape')$('cam-menu').hidden=true})
+function cameraMenuMode(mode){
+  $('cam-menu').hidden=true
+  const c=contextCamera
+  if(!selected)history.pushState({camera:true},'','#camera='+c.key)
+  else history.replaceState(history.state,'','#camera='+c.key)
+  enter(c,mode)
+}
+$('menu-live').onclick=()=>cameraMenuMode('live')
+$('menu-replay').onclick=()=>cameraMenuMode('replay')
+$('menu-name').onclick=()=>{
+  $('cam-menu').hidden=true
+  $('new-label').value=contextCamera.name
+  $('name-error').textContent=''
+  $('edit-label').showModal()
+  $('new-label').select()
+}
+$('cancel-name').onclick=()=>$('edit-label').close()
+function sendEdit(path,body){
+  return request(path,{method:'POST',headers:{'Content-Type':'application/json','X-CameraView':'edit'},body:JSON.stringify(body)})
+}
+$('label-form').onsubmit=async e=>{
+  e.preventDefault()
+  const camera=contextCamera
+  try{
+    const saved=await sendEdit('/name/'+camera.key,{name:$('new-label').value.trim()})
+    camera.name=saved.name
+    $('edit-label').close()
+    $('find-camera').value=''
+    if(selected){cameraList();$('camera-name').textContent=selected.name}
+    else renderCameras()
+  }catch{$('name-error').textContent='Không lưu được tên. Kiểm tra tên trùng và quyền quản trị.'}
+}
+async function listDisplays(){
+  const entries=await request('/displays')
+  $('stay-list').replaceChildren()
+  for(const entry of entries){
+    const line=document.createElement('div')
+    const title=document.createElement('span')
+    title.textContent=entry.name+' · '+(entry.active?'Hết hạn '+formatDate(entry.until):'Đã hết hạn')
+    const remove=document.createElement('button')
+    remove.className='soft'
+    remove.textContent='Thu hồi'
+    remove.onclick=async()=>{
+      if(!confirm('Thu hồi link '+entry.name+'?'))return
+      try{
+        await request('/displays/'+entry.id,{method:'DELETE',headers:{'X-CameraView':'edit'}})
+        line.remove()
+        $('stay-output').hidden=true
+        $('stay-message').textContent='Đã thu hồi.'
+      }catch{$('stay-message').textContent='Không thu hồi được link.'}
+    }
+    line.append(title,remove)
+    $('stay-list').append(line)
+  }
+}
+$('stay-open').onclick=()=>{
+  $('stay-output').hidden=true
+  $('stay-message').textContent=''
+  $('stay-name').value='Trang '+(pageIndex+1)+' · '+size+'×'+size
+  $('stay-panel').showModal()
+  listDisplays().catch(()=>$('stay-message').textContent='Không đọc được danh sách link.')
+}
+$('stay-close').onclick=()=>$('stay-panel').close()
+$('stay-panel').addEventListener('close',()=>{$('stay-url').value=''})
+$('stay-form').onsubmit=async e=>{
+  e.preventDefault()
+  const keys=Array.from({length:size*size},(_,i)=>slots[pageIndex*size*size+i]?.key||null)
+  try{
+    const grant=await sendEdit('/displays',{name:$('stay-name').value.trim(),size,fill,keys})
+    $('stay-url').value=location.origin+'/mobile/assets/index.html#stay='+grant.secret
+    $('stay-output').hidden=false
+    $('stay-message').textContent='Sao chép ngay và dán vào URL của hồ sơ StayView. Link chỉ hiện một lần.'
+    await listDisplays()
+  }catch{$('stay-message').textContent='Không tạo được link. Kiểm tra quyền quản trị và các ô đang mở.'}
+}
+$('copy-stay').onclick=async()=>{
+  $('stay-url').select()
+  try{await navigator.clipboard.writeText($('stay-url').value);$('stay-message').textContent='Đã sao chép link.'}
+  catch{$('stay-message').textContent='Nhấn Ctrl+C để sao chép link đã chọn.'}
+}
+const displayHeaders=()=>({'X-Display':displaySecret})
+function displayError(){
+  stopGrid()
+  $('app').classList.add('hidden')
+  $('stay-error').textContent='Link StayView không còn hiệu lực. Hãy tạo link mới từ BlueVMS.'
+  $('stay-error').hidden=false
+}
+async function openDisplay(){
+  document.body.classList.add('display-only')
+  $('login').classList.add('hidden')
+  try{
+    const res=await fetch('/mobile/display/layout',{method:'POST',headers:displayHeaders(),credentials:'omit',cache:'no-store'})
+    if(res.status===401||res.status===403)return displayError()
+    if(!res.ok)throw Error()
+    const data=await res.json()
+    serverClock(data.now)
+    size=data.size
+    slots=data.cameras
+    catalog={cameras:slots.filter(Boolean)}
+    $('app').classList.toggle('fill',data.fill)
+    $('app').classList.remove('hidden')
+    $('stay-error').hidden=true
+    renderCameras()
+  }catch{
+    $('stay-error').textContent='Đang kết nối lại…'
+    $('stay-error').hidden=false
+    setTimeout(openDisplay,5000)
+  }
+}
+
+window.addEventListener('hashchange',()=>{
+  if(displaySecret||location.hash.startsWith('#stay='))location.reload()
+  else openFromUrl()
+})
+if(displaySecret)openDisplay()
+else boot()

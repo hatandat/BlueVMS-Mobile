@@ -78,7 +78,7 @@ sealed partial class Node{
         foreach(var sub in targets){
             if(lifetime.IsCancellationRequested)return;
             if(!state.Data.Policy.Accounts.ContainsKey(sub.User)||!state.Data.Policy.Allowed(sub.User,camera,true))continue;
-            var payload=JsonSerializer.Serialize(new{title="CameraView · "+camera.Name,body="Có clip sự kiện mới",url="/mobile/assets/index.html#clip="+clip.Id,tag=clip.Id});
+            var payload=JsonSerializer.Serialize(new{title="CameraView · "+CameraLabels.Get(camera),body="Có clip sự kiện mới",url="/mobile/assets/index.html#clip="+clip.Id,tag=clip.Id});
             try{var status=await SendPush(sub,payload,lifetime.Token);if(status is HttpStatusCode.Gone or HttpStatusCode.NotFound){lock(pushGate){subscriptions.Remove(sub.Endpoint);SavePush();}}}catch{}
         }
     }

@@ -13,7 +13,7 @@
 <div class="grid-tools">
 <div role="group" aria-label="Bố cục camera"><button data-size="1">1×1</button><button data-size="2">2×2</button><button data-size="3">3×3</button></div>
 <div id="pager"><button id="prev" aria-label="Trang trước">‹</button><span id="position"></span><button id="next" aria-label="Trang sau">›</button></div>
-<button id="fit">Tỷ lệ gốc</button><button id="reset-grid">Đặt lại</button></div>
+<button id="fit">Tỷ lệ gốc</button><button id="reset-grid">Đặt lại</button><button id="stay-open" hidden>StayView</button><time id="wall-time"></time></div>
 <div id="cellbar"><span id="cell-name"></span><button id="focus-cell">Phóng lớn</button><button id="play-cell">Xem lại</button><button id="close-cell">Đóng ô</button></div>
 <div class="quick-lists">
 <section><div class="section-title"><h2>Sự kiện gần đây</h2><button class="soft" id="recent-refresh">Làm mới</button></div>
@@ -21,7 +21,7 @@
 </div></section>
 <section id="player" hidden>
 <div class="viewer-top"><button id="back" class="soft">‹ Lưới</button><strong id="camera-name"></strong><button class="soft" id="live">Trực tiếp</button></div>
-<div id="screens"><div id="stage"><div id="player-media"></div><strong id="player-title"></strong></div></div>
+<div id="screens"><div id="stage"><div id="player-media"></div><strong id="player-title"></strong><time id="video-time"></time></div></div>
 <nav aria-label="Chế độ camera"><button data-mode="replay">Xem lại</button><button data-mode="events">Sự kiện</button><button data-mode="ptz">PTZ</button></nav>
 <p id="player-status" role="status"></p>
 <section id="replay" hidden>
@@ -57,4 +57,12 @@
 <div id="items" class="list"></div></section>
 </section>
 </main>
+<div id="cam-menu" hidden><strong id="menu-title"></strong><button id="menu-live">Xem trực tiếp</button><button id="menu-replay">Xem lại</button><button id="menu-name">Sửa tên camera</button></div>
+<dialog id="edit-label"><form id="label-form"><h2>Sửa tên camera</h2><label>Tên hiển thị<input id="new-label" maxlength="64" required></label><p id="name-error" role="alert"></p><button type="button" class="soft" id="cancel-name">Hủy</button> <button class="primary">Lưu tên</button></form></dialog>
+<dialog id="stay-panel"><div class="section-title"><h2>StayView</h2><button id="stay-close" class="soft">Đóng</button></div>
+<p>Ai có link đều xem trực tiếp được trang lưới hiện tại trong 30 ngày. Thay đổi cấu hình máy chủ có thể làm link hết hiệu lực sớm.</p>
+<form id="stay-form"><label>Tên bố cục<input id="stay-name" maxlength="60" placeholder="Ví dụ: Sảnh chính" required></label><button class="primary">Tạo link từ lưới hiện tại</button></form>
+<div id="stay-output" hidden><input id="stay-url" readonly aria-label="Đường dẫn StayView"><button id="copy-stay" class="soft">Sao chép link</button></div>
+<p id="stay-message" role="status"></p><div id="stay-list"></div></dialog>
+<p id="stay-error" hidden></p>
 <script src="app.js" defer></script></body></html>

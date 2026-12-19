@@ -4,7 +4,7 @@ PWA tiếng Việt cho CameraView Server trên Android và iOS. Chọn camera đ
 
 ## Tích hợp
 
-Kho này chứa phần mobile. Cần mã nguồn CameraView Server tương thích (.NET 10 Windows) và FFmpeg có libx264, AAC. Sao chép Server/Mobile, Mobile.cs, MobileTimeline.cs và Push.cs vào thư mục Server tương ứng. Từ thư mục gốc CameraView, áp dụng các thay đổi tích hợp trong integration.patch bằng git apply. Nếu bản server đã tích hợp mobile thì bỏ qua bước này.
+Kho này chứa phần mobile. Cần mã nguồn CameraView Server tương thích (.NET 10 Windows) và FFmpeg có libx264, AAC. Sao chép Server/Mobile, Mobile.cs, MobileTimeline.cs Push.cs và DisplayRoutes.cs vào thư mục Server tương ứng. Đặt CameraLabels.cs cạnh Ptz.cs ở thư mục gốc. Từ thư mục gốc CameraView, áp dụng các thay đổi tích hợp trong integration.patch bằng git apply. Nếu bản server đã tích hợp mobile thì bỏ qua bước này.
 
 Chạy `dotnet build Server/CameraView.Server.csproj -c Release` và cập nhật dịch vụ trong thời gian bảo trì. Giao diện được nhúng trong DLL. Hỗ trợ tối đa hai lượt chuyển mã đồng thời. Cần Ptz.cs của CameraView ở thư mục gốc. PTZ dành cho quản trị viên. Clip MP4 hỗ trợ tua.
 
@@ -24,3 +24,9 @@ Chọn camera → Xem lại → ngày ghi hình. Kéo vạch thời gian hoặc 
 Chọn giờ bắt đầu theo đồng hồ máy chủ và nhập từ 1 đến 60 phút. Bấm Tải MP4 khi đã có đủ bản ghi liên tục. Máy chủ ghép các đoạn MKV đã đóng, kể cả qua nửa đêm. Trình duyệt nhận toàn bộ tệp trước khi lưu. Nên chọn đoạn ngắn nếu bộ nhớ điện thoại hạn chế.
 
 Nếu đã tích hợp bản trước, cập nhật các tệp mobile, thêm MobileTimeline.cs và kiểm tra Server/CameraView.Server.csproj có Compile Include="../Ptz.cs". Biên dịch lại dịch vụ. Chạy `node tests/mobile-notification.cjs` để kiểm tra giao diện mô phỏng.
+
+## StayView
+
+Đăng nhập quản trị, sắp xếp trang lưới trực tiếp, mở StayView, đặt tên và tạo link. Dán nguyên link gồm #stay= vào URL của hồ sơ StayView, tắt Auto Login. Link cho phép xem trang lưới đã chọn trong tối đa 30 ngày. Giữ bí mật link và thu hồi trong mục StayView khi cần. Khi đổi bố cục hãy tạo link mới. Nếu địa chỉ là localhost thì mở trên cùng máy đang chạy trình xem.
+
+Nhấp chuột phải vào camera để sửa tên hiển thị. Tên được lưu theo tài khoản Windows chạy trình xem hoặc máy chủ và giữ nguyên thư mục ghi hình.
