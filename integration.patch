@@ -1,0 +1,75 @@
+--- a/Server/Host.cs
++++ b/Server/Host.cs
+@@ -93,7 +93,9 @@
+         Engine=new CaptureEngine(Folder,IPAddress.IsLoopback(ip)&&path!=Publication.FilePath);
+         app.Lifetime.ApplicationStarted.Register(()=>Capture=Task.Run(()=>Engine.Run(()=>current?.Data.Settings,app.Lifetime.ApplicationStopping)));
++        Engine.ClipReady=(camera,clip)=>{if(current is {} state)_=Task.Run(()=>PushClip(camera,clip,state,app.Lifetime.ApplicationStopping));};
+         var timer=new System.Threading.Timer(_=>{lock(this)Reload();},null,1000,1000);
+         app.Lifetime.ApplicationStopping.Register(()=>{timer.Dispose();current?.End.Cancel();});
+         app.UseRouting();app.UseRateLimiter();
++        MobilePublicRoutes(app);
+         app.MapPost("/login",(Login login)=>{
+             var state=current;
+@@ -109,8 +111,9 @@
+         app.Use(async (ctx,next)=>{
+             ctx.Response.Headers.CacheControl="no-store";
+-            if(ctx.Request.Path=="/login"){await next();return;}
++            if(ctx.Request.Path=="/login"||ctx.Request.Path=="/mobile/login"||ctx.Request.Path=="/mobile"||ctx.Request.Path=="/mobile/"||ctx.Request.Path.StartsWithSegments("/mobile/assets")){await next();return;}
+             var state=current;
+             string auth=ctx.Request.Headers.Authorization.ToString();
+-            if(state==null||!auth.StartsWith("Bearer ")||!state.Sessions.TryGetValue(Digest(auth[7..]),out var session)||session.Expires<=DateTime.UtcNow){
++            string token=auth.StartsWith("Bearer ")?auth[7..]:ctx.Request.Path.StartsWithSegments("/mobile")?ctx.Request.Cookies["cv_session"]??"":"";
++            if(state==null||token.Length!=64||!state.Sessions.TryGetValue(Digest(token),out var session)||session.Expires<=DateTime.UtcNow){
+                 ctx.Response.StatusCode=401;return;
+             }
+@@ -128,4 +131,5 @@
+             return data.Settings.Cameras.SingleOrDefault(c=>!c.Removed&&ChannelId.Of(c.Key)==key&&data.Policy.Allowed(User(ctx),c));
+         }
++        MobileRoutes(app);PushRoutes(app);
+         app.MapPost("/logout",(HttpContext ctx)=>{
+             if(Current(ctx).Sessions.TryRemove(Digest(ctx.Request.Headers.Authorization.ToString()[7..]),out var session)){session.End.Cancel();Store(Current(ctx));}
+--- a/Server/CameraView.Server.csproj
++++ b/Server/CameraView.Server.csproj
+@@ -9,4 +9,5 @@
+ <ItemGroup>
+ <FrameworkReference Include="Microsoft.AspNetCore.App"/>
++<EmbeddedResource Include="Mobile\*" LogicalName="Mobile.%(Filename)%(Extension)" />
+ <Reference Include="System.ServiceProcess.ServiceController" HintPath="$(MSBuildSDKsPath)/../runtimes/win/lib/net10.0/System.ServiceProcess.ServiceController.dll"/>
+ <Compile Include="../Shared.cs;../StreamWorker.cs;../Remote.cs;../Events.cs;../EventClip.cs;../StorageTransfer.cs;../StorageHealth.cs"/>
+--- a/Server/Relay.cs
++++ b/Server/Relay.cs
+@@ -31,5 +31,5 @@
+         }finally{if(!proc.HasExited)proc.Kill(true);}
+     }
+-    public async Task Send(Camera c,bool main,Stream output,CancellationToken token){
++    public async Task Send(Camera c,bool main,Stream output,CancellationToken token,bool mjpeg=false){
+         var queue=Channel.CreateBounded<byte[]>(new BoundedChannelOptions(1){FullMode=BoundedChannelFullMode.DropOldest});
+         Feed feed;
+@@ -58,5 +58,11 @@
+                 using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);timeout.CancelAfter(15000);
+                 var bytes=await queue.Reader.ReadAsync(timeout.Token);
+-                await output.WriteAsync(bytes,timeout.Token);await output.FlushAsync(timeout.Token);
++                if(mjpeg){
++                    var header=System.Text.Encoding.ASCII.GetBytes($"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {bytes.Length-4}\r\n\r\n");
++                    await output.WriteAsync(header,timeout.Token);
++                    await output.WriteAsync(bytes.AsMemory(4),timeout.Token);
++                    await output.WriteAsync("\r\n"u8.ToArray(),timeout.Token);
++                }else await output.WriteAsync(bytes,timeout.Token);
++                await output.FlushAsync(timeout.Token);
+             }
+         }finally{
+--- a/Server/CaptureEngine.cs
++++ b/Server/CaptureEngine.cs
+@@ -5,4 +5,5 @@
+     readonly ConcurrentDictionary<string,long> signals=new();
+     readonly ConcurrentDictionary<string,string> states=new();
++    public Action<Camera,EventClip>? ClipReady;
+     public string? TestUrl;
+     readonly ConcurrentDictionary<string,long> confirmed=new();
+@@ -99,5 +100,5 @@
+                             pending.Remove(clip);
+                             writes.Add(Task.Run(async ()=>{
+-                                try{await clip.WriteAsync();}catch{states[id+":clip"]="Lỗi lưu clip";}
++                                try{await clip.WriteAsync();ClipReady?.Invoke(cam,clip);}catch{states[id+":clip"]="Lỗi lưu clip";}
+                             }));
+                         }

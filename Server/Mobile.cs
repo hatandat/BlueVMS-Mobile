@@ -1,0 +1,105 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+
+sealed partial class Node{
+    static bool SameOrigin(HttpContext ctx){
+        var origin=ctx.Request.Headers.Origin.ToString();
+        return origin.Length==0 || Uri.TryCreate(origin,UriKind.Absolute,out var uri)
+            && uri.Scheme==ctx.Request.Scheme && uri.Authority==ctx.Request.Host.Value;
+    }
+    void MobilePublicRoutes(WebApplication app){
+        app.MapGet("/mobile/assets/{file}",(HttpContext ctx,string file)=>{
+            if(file is not ("index.html" or "app.js" or "style.css" or "sw.js" or "manifest.webmanifest" or "icon.svg" or "192.png" or "512.png"))return Results.NotFound();
+            var asset=typeof(Node).Assembly.GetManifestResourceStream("Mobile."+file);
+            if(asset==null)return Results.NotFound();
+            if(file=="sw.js")ctx.Response.Headers["Service-Worker-Allowed"]="/mobile/";
+            ctx.Response.Headers.ContentSecurityPolicy="default-src 'self'; frame-ancestors 'none'; object-src 'none'";
+            var mime=file.EndsWith(".png")?"image/png":file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":file.EndsWith(".webmanifest")?"application/manifest+json":"text/html";
+            return Results.Stream(asset,mime);
+        });
+        app.MapPost("/mobile/login",(HttpContext ctx,Login login)=>{
+            if(!SameOrigin(ctx))return Results.StatusCode(403);
+            var state=current;if(state==null)return Results.StatusCode(503);
+            var user=login.Name?.Trim().ToLowerInvariant();
+            if(string.IsNullOrEmpty(user)||string.IsNullOrEmpty(login.Password)||!state.Data.Policy.Verify(user,login.Password))return Results.Unauthorized();
+            foreach(var pair in state.Sessions)if(pair.Value.Expires<=DateTime.UtcNow)state.Sessions.TryRemove(pair.Key,out _);
+            if(state.Sessions.Count>=500)return Results.StatusCode(429);
+            var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            state.Sessions[Digest(token)]=new(user,DateTime.UtcNow.AddHours(12));Store(state);
+            ctx.Response.Cookies.Append("cv_session",token,new CookieOptions{HttpOnly=true,Secure=true,SameSite=SameSiteMode.Strict,Path="/mobile",MaxAge=TimeSpan.FromHours(12)});
+            return Results.NoContent();
+        }).RequireRateLimiting("login");
+    }
+    static readonly SemaphoreSlim conversions=new(2);
+    void MobileRoutes(WebApplication app){
+        app.MapGet("/mobile/",()=>Results.Redirect("/mobile/assets/index.html"));
+        app.MapGet("/mobile/api/catalog",(HttpContext ctx)=>{
+            var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
+            var rows=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c))
+                .Select(c=>new ChannelInfo(ChannelId.Of(c.Key),c.Name,c.Server,c.Sub!="",state.Data.Policy.Allowed(user,c,true)&&c.Mode!="Disabled")).ToArray();
+            return Results.Ok(new{server=Environment.MachineName,cameras=rows,clips=state.Data.Settings.Clips});
+        });
+        app.MapPost("/mobile/api/logout",(HttpContext ctx)=>{
+            if(!SameOrigin(ctx))return Results.StatusCode(403);
+            var state=(State)ctx.Items["state"]!;
+            var token=ctx.Request.Cookies["cv_session"]??"";
+            if(state.Sessions.TryRemove(Digest(token),out var session)){session.End.Cancel();Store(state);}
+            ctx.Response.Cookies.Delete("cv_session",new CookieOptions{Path="/mobile"});
+            return Results.NoContent();
+        });
+        app.MapGet("/mobile/api/alerts",(HttpContext ctx)=>{
+            var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
+            return Results.Ok(state.Data.Settings.Cameras.Where(c=>!c.Removed&&c.Mode!="Disabled"&&state.Data.Policy.Allowed(user,c,true))
+                .Select(c=>(Key:ChannelId.Of(c.Key),Ticks:Engine.Motion(ChannelId.Of(c.Key))))
+                .Where(x=>x.Ticks>DateTime.UtcNow.AddSeconds(-20).Ticks).ToDictionary(x=>x.Key,x=>x.Ticks));
+        });
+        app.MapGet("/mobile/api/clips",(HttpContext ctx)=>{
+            var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
+            var allowed=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c,true))
+                .ToDictionary(c=>EventClip.Identity(c.Key),c=>c.Name);
+            return Results.Ok(EventClip.Load(Path.Combine(Folder,"Clips"),allowed,false)
+                .Select(c=>new ClipInfo(c.Id,c.Name,c.When,c.BeforeMs,c.LengthMs)));
+        });
+        app.MapGet("/mobile/api/clips/{id}",(HttpContext ctx,string id)=>{
+            var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
+            var allowed=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c,true))
+                .ToDictionary(c=>EventClip.Identity(c.Key),c=>c.Name);
+            var clip=EventClip.Load(Path.Combine(Folder,"Clips"),allowed,false).SingleOrDefault(c=>c.Id==id);
+            return clip==null?Results.NotFound():Results.File(clip.FilePath,"video/mp4",enableRangeProcessing:true);
+        });
+        app.MapGet("/mobile/api/live/{key}",async (HttpContext ctx,string key,bool main)=>{
+            var camera=MobileAllowed(ctx,key);if(camera==null){ctx.Response.StatusCode=404;return;}
+            ctx.Response.ContentType="multipart/x-mixed-replace; boundary=frame";
+            await ((State)ctx.Items["state"]!).Relay.Send(camera,main,ctx.Response.Body,ctx.RequestAborted,true);
+        });
+        app.MapGet("/mobile/api/videos/{key}/{day}",(HttpContext ctx,string key,string day)=>{
+            var camera=MobileAllowed(ctx,key);if(camera==null)return Results.NotFound();
+            return Results.Ok(FilesFor(((State)ctx.Items["state"]!).Data.Settings,camera,day).Select(x=>x.Item).OrderBy(x=>x.Name).ToArray());
+        });
+        app.MapGet("/mobile/api/videos/{key}/{day}/{id}",async (HttpContext ctx,string key,string day,string id)=>{
+            var camera=MobileAllowed(ctx,key);if(camera==null){ctx.Response.StatusCode=404;return;}
+            var file=FilesFor(((State)ctx.Items["state"]!).Data.Settings,camera,day).FirstOrDefault(x=>x.Item.Id==id);
+            if(file.Path==null){ctx.Response.StatusCode=404;return;}
+            if(!await conversions.WaitAsync(0,ctx.RequestAborted)){ctx.Response.StatusCode=429;return;}
+            try{
+            var info=new ProcessStartInfo(StreamWorker.Exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            foreach(var arg in new[]{"-v","error","-i",file.Path,"-map","0:v:0","-map","0:a?","-c:v","libx264","-threads","2","-g","30","-preset","veryfast","-pix_fmt","yuv420p","-c:a","aac","-movflags","frag_keyframe+empty_moov+default_base_moof","-f","mp4","pipe:1"})info.ArgumentList.Add(arg);
+            using var process=Process.Start(info)!;
+            process.BeginErrorReadLine();
+            using var cancel=ctx.RequestAborted.Register(()=>{try{if(!process.HasExited)process.Kill(true);}catch{}});
+            ctx.Response.ContentType="video/mp4";
+            try{await process.StandardOutput.BaseStream.CopyToAsync(ctx.Response.Body,ctx.RequestAborted);await process.WaitForExitAsync(ctx.RequestAborted);}
+            finally{if(!process.HasExited)process.Kill(true);}
+            }finally{conversions.Release();}
+        });
+    }
+    static Camera? MobileAllowed(HttpContext ctx,string key){
+        var state=(State)ctx.Items["state"]!;
+        return state.Data.Settings.Cameras.SingleOrDefault(c=>!c.Removed&&ChannelId.Of(c.Key)==key&&state.Data.Policy.Allowed((string)ctx.Items["user"]!,c));
+    }
+}
