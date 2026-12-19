@@ -36,16 +36,29 @@ for(const mode of ['closed','open','stale']){
 
     const nodes={}
     const element=()=>({
-      classList:{add(){},remove(){},contains(){return false}},addEventListener(){},replaceChildren(){},
-      dataset:{},append(child){this.child=child},showModal(){this.open=true}
+      classList:{toggle(){},add(){},remove(){},contains(){return false}},addEventListener(){},replaceChildren(){},
+      children:[],dataset:{},append(child){this.child=child;this.children.push(child)},showModal(){this.open=true}
     })
     const document={getElementById:key=>nodes[key]??=element(),createElement:element,querySelectorAll:()=>[]}
-    const clips=['b'.repeat(32),id].map(id=>({id,name:'Gate',when:new Date().toISOString(),lengthMs:1000}))
-    const fetch=async path=>({ok:true,status:200,json:async()=>path==='/mobile/api/catalog'?{cameras:[]}:clips})
-    vm.runInNewContext(read('app.js'),{document,fetch,window:element(),navigator:{},location:new URL(target),
+    const clips=['b'.repeat(32),id].map(id=>({id,key:'cam',name:'Gate',when:new Date().toISOString(),lengthMs:1000}))
+    clips.unshift({...clips[0],key:'different',id:'other'})
+    const fetch=async path=>({ok:true,status:200,json:async()=>path==='/mobile/api/catalog'?{cameras:[{key:'cam',name:'Gate'}]}:path.includes('/videos/')?[{id:'record',name:'video'}]:clips})
+    const app=vm.createContext({document,fetch,window:{...element(),scrollTo(){}},AbortController,navigator:{},location:new URL(target),
       history:{replaceState(){}},URLSearchParams,clearInterval})
+    vm.runInContext(read('app.js'),app)
     await new Promise(resolve=>setImmediate(resolve))
-    assert.equal(nodes.player.open,true)
+    assert.equal(nodes.player.hidden,false)
     assert.equal(nodes['player-media'].child.src,'/mobile/api/clips/'+id)
+    const frame=nodes['player-media']
+    await app.switchMode('replay')
+    assert.equal(nodes['player-title'].textContent,'Xem lại')
+    assert.match(frame.child.src,/\/videos\/cam\/.*\/record$/)
+    await app.switchMode('events')
+    assert.equal(frame.child.src,'/mobile/api/clips/'+'b'.repeat(32))
+    await app.switchMode('ptz')
+    assert.equal(frame.child.src,'/mobile/api/live/cam?main=true')
+    assert.equal(nodes.pad.hidden,true)
+    await app.switchMode('live')
+    assert.equal(nodes['player-title'].textContent,'Trực tiếp')
   })
 }

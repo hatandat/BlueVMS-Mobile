@@ -30,9 +30,10 @@
              if(Current(ctx).Sessions.TryRemove(Digest(ctx.Request.Headers.Authorization.ToString()[7..]),out var session)){session.End.Cancel();Store(Current(ctx));}
 --- a/Server/CameraView.Server.csproj
 +++ b/Server/CameraView.Server.csproj
-@@ -9,4 +9,5 @@
+@@ -9,4 +9,6 @@
  <ItemGroup>
  <FrameworkReference Include="Microsoft.AspNetCore.App"/>
++<Compile Include="../Ptz.cs"/>
 +<EmbeddedResource Include="Mobile\*" LogicalName="Mobile.%(Filename)%(Extension)" />
  <Reference Include="System.ServiceProcess.ServiceController" HintPath="$(MSBuildSDKsPath)/../runtimes/win/lib/net10.0/System.ServiceProcess.ServiceController.dll"/>
  <Compile Include="../Shared.cs;../StreamWorker.cs;../Remote.cs;../Events.cs;../EventClip.cs;../StorageTransfer.cs;../StorageHealth.cs"/>

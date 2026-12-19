@@ -86,8 +86,30 @@ sealed partial class Node{
             var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
             var rows=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c))
                 .Select(c=>new ChannelInfo(ChannelId.Of(c.Key),c.Name,c.Server,c.Sub!="",state.Data.Policy.Allowed(user,c,true)&&c.Mode!="Disabled")).ToArray();
-            return Results.Ok(new{server=Environment.MachineName,cameras=rows,clips=state.Data.Settings.Clips});
+            return Results.Ok(new{server=Environment.MachineName,cameras=rows,clips=state.Data.Settings.Clips,ptz=state.Data.Policy.Accounts[user].Admin});
         });
+        app.MapPost("/mobile/api/ptz/{key}/{direction}",async (HttpContext ctx,string key,string direction)=>{
+            var state=(State)ctx.Items["state"]!;
+            if(!SameOrigin(ctx)||!ctx.Request.Headers.ContainsKey("X-CameraView")||
+                !state.Data.Policy.Accounts[(string)ctx.Items["user"]!].Admin)return Results.StatusCode(403);
+            var camera=MobileAllowed(ctx,key);
+            if(camera==null)return Results.NotFound();
+            if(camera.Url=="demo")return Results.StatusCode(422);
+            var (x,y,z)=direction switch{
+                "left"=>(-1,0,0),"right"=>(1,0,0),"up"=>(0,1,0),"down"=>(0,-1,0),
+                "in"=>(0,0,1),"out"=>(0,0,-1),_=>(0,0,0)};
+            if(direction!="check"&&x==0&&y==0&&z==0)return Results.BadRequest();
+            if(!motorLocks.TryAdd(key,0))return Results.StatusCode(409);
+            try{
+                using var motor=new Ptz(camera);
+                await motor.Connect();
+                if(direction=="check")return Results.Ok(new{motor.Pan,motor.Zoom});
+                if(z==0?!motor.Pan:!motor.Zoom)return Results.StatusCode(422);
+                await motor.Pulse(x,y,z,ctx.RequestAborted);
+                return Results.NoContent();
+            }catch(NotSupportedException){return Results.StatusCode(422);}
+            finally{motorLocks.TryRemove(key,out _);}
+        }).RequireRateLimiting("probes");
         app.MapPost("/mobile/api/logout",(HttpContext ctx)=>{
             if(!SameOrigin(ctx))return Results.StatusCode(403);
             var state=(State)ctx.Items["state"]!;
@@ -106,8 +128,10 @@ sealed partial class Node{
             var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
             var allowed=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c,true))
                 .ToDictionary(c=>EventClip.Identity(c.Key),c=>c.Name);
+            var keys=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c,true))
+                .ToDictionary(c=>EventClip.Identity(c.Key),c=>ChannelId.Of(c.Key));
             return Results.Ok(EventClip.Load(Path.Combine(Folder,"Clips"),allowed,false)
-                .Select(c=>new ClipInfo(c.Id,c.Name,c.When,c.BeforeMs,c.LengthMs)));
+                .Select(c=>new{c.Id,c.Name,c.When,c.BeforeMs,c.LengthMs,key=keys[c.CameraId]}));
         });
         app.MapGet("/mobile/api/clips/{id}",(HttpContext ctx,string id)=>{
             var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
@@ -123,7 +147,16 @@ sealed partial class Node{
         });
         app.MapGet("/mobile/api/videos/{key}/{day}",(HttpContext ctx,string key,string day)=>{
             var camera=MobileAllowed(ctx,key);if(camera==null)return Results.NotFound();
-            return Results.Ok(FilesFor(((State)ctx.Items["state"]!).Data.Settings,camera,day).Select(x=>x.Item).OrderBy(x=>x.Name).ToArray());
+            var files=FilesFor(((State)ctx.Items["state"]!).Data.Settings,camera,day).OrderByDescending(x=>x.Item.Name).ToList();
+            // A segment still held by the recorder may have no readable MKV header.
+            while(files.Count>0){
+                try{
+                    using var input=File.Open(files[0].Path,FileMode.Open,FileAccess.Read,FileShare.Read);
+                    if(input.Length>0)break;
+                }catch(IOException){}
+                files.RemoveAt(0);
+            }
+            return Results.Ok(files.Select(x=>x.Item).Reverse().ToArray());
         });
         app.MapGet("/mobile/api/videos/{key}/{day}/{id}",async (HttpContext ctx,string key,string day,string id)=>{
             var camera=MobileAllowed(ctx,key);if(camera==null){ctx.Response.StatusCode=404;return;}
@@ -142,6 +175,7 @@ sealed partial class Node{
             }finally{conversions.Release();}
         });
     }
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string,byte> motorLocks=new();
     static Camera? MobileAllowed(HttpContext ctx,string key){
         var state=(State)ctx.Items["state"]!;
         return state.Data.Settings.Cameras.SingleOrDefault(c=>!c.Removed&&ChannelId.Of(c.Key)==key&&state.Data.Policy.Allowed((string)ctx.Items["user"]!,c));
