@@ -74,4 +74,18 @@
 .event-preview{width:clamp(88px,30%,160px);aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#07111d;flex:none}
 .chosen .event-preview{outline:2px solid #46cfda}
 @media(max-width:420px){#items .row{gap:9px;font-size:14px}.event-preview{width:33%}}
+.quick-lists{display:grid;gap:18px;margin-top:22px;grid-template-columns:minmax(0,1fr)}
+.quick-lists h2{font-size:17px;margin:8px 0 12px}
+.quick-lists section{min-width:0}
+#find-camera{padding:10px 12px;font-size:16px}
+#camera-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:150px;overflow:auto;margin-top:8px}
+#camera-list button{border-radius:10px;border:1px solid #2c4156;color:#d3dfec;background:#142235;text-align:left;padding:10px;min-height:46px;overflow-wrap:anywhere}
+#camera-list button.visible-camera{color:#77e2d6;border-color:#347975;background:#133139}
+#camera-list .empty{grid-column:1/-1}
+#recent{margin-top:8px}
+#recent .row{padding:9px;gap:10px}
+#recent .row>span:not(.arrow){min-width:0;flex:1;overflow-wrap:anywhere}
+#recent small{line-height:1.5}
+@media(min-width:760px){.quick-lists{grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:26px}#camera-list{grid-template-columns:1fr;max-height:480px}}
+
 

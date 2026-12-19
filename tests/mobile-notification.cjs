@@ -44,7 +44,7 @@ for(const mode of ['closed','open','stale']){
     clips.unshift({...clips[0],key:'different',id:'other'})
     const fetch=async path=>({ok:true,status:200,json:async()=>path==='/mobile/api/catalog'?{cameras:[{key:'cam',name:'Gate'}]}:path.includes('/timeline/')?[{id:'record',start:3600,end:3900}]:clips})
     const app=vm.createContext({document,fetch,window:{...element(),scrollTo(){}},AbortController,navigator:{},location:new URL(target),
-      history:{replaceState(){}},URLSearchParams,clearInterval})
+      history:{replaceState(){},pushState(state,unused,url){app.location.hash=url}},URLSearchParams,clearInterval})
     vm.runInContext(read('app.js'),app)
     await new Promise(resolve=>setImmediate(resolve))
     assert.equal(nodes.player.hidden,false)
@@ -73,5 +73,19 @@ for(const mode of ['closed','open','stale']){
     assert.equal(nodes.pad.hidden,true)
     await app.switchMode('live')
     assert.equal(nodes['player-title'].textContent,'Trực tiếp')
+    nodes['find-camera'].value='GAT'
+    app.cameraList()
+    assert.equal(nodes['camera-list'].children[0].textContent,'Gate')
+    app.showRecent(clips)
+    assert.equal(nodes.recent.children.length,2)
+    nodes.recent.children[1].onclick()
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(nodes['camera-name'].textContent,'Gate')
+    assert.equal(nodes['player-title'].textContent,'Xem lại')
+    assert.equal(nodes.replay.hidden,false)
+    assert.equal(frame.child.src,'/mobile/api/clips/'+id)
+    assert.equal(nodes['replay-day'].value,clips[2].when.slice(0,10))
+    await app.openFromUrl()
+    assert.equal(frame.child.src,'/mobile/api/clips/'+id)
   })
 }

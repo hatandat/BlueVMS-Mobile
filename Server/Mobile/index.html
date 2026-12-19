@@ -8,7 +8,14 @@
 <div class="grid-tools">
 <div role="group" aria-label="Bố cục camera"><button data-size="1">1×1</button><button data-size="2">2×2</button><button data-size="3">3×3</button></div>
 <div id="pager"><button id="prev" aria-label="Trang trước">‹</button><span id="position"></span><button id="next" aria-label="Trang sau">›</button></div>
-</div><div id="cameras" class="camera-grid"></div></section>
+</div><div id="cameras" class="camera-grid"></div>
+<div class="quick-lists">
+<section><h2>Danh sách camera</h2>
+<input type="search" id="find-camera" placeholder="Tìm camera" aria-label="Tìm camera">
+<div id="camera-list"></div></section>
+<section><div class="section-title"><h2>Sự kiện gần đây</h2><button class="soft" id="recent-refresh">Làm mới</button></div>
+<div id="recent" class="list"></div></section>
+</div></section>
 <section id="player" hidden>
 <div class="viewer-top"><button id="back" class="soft">‹ Lưới</button><strong id="camera-name"></strong><button class="soft" id="live">Trực tiếp</button></div>
 <div id="stage"><div id="player-media"></div><strong id="player-title"></strong></div>

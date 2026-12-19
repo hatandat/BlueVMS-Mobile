@@ -4,7 +4,7 @@ let catalog=null
 const formatDate=value=>new Date(value).toLocaleString('vi-VN',{dateStyle:'short',timeStyle:'medium'});
 const errorText=error=>error?.message||'Không kết nối được máy chủ';
 async function request(path,options={}){const response=await fetch(api+path,{credentials:'same-origin',cache:'no-store',...options});if(response.status===401){showLogin();throw Error('Phiên đăng nhập đã hết hạn')}if(!response.ok)throw Error('Lỗi máy chủ '+response.status);return response.status===204?null:response.json()}
-function showLogin(){stopGrid();pageIndex=0;catalog=null;$('login').classList.remove('hidden');$('app').classList.add('hidden');$('logout').classList.add('hidden');resetView();$('cameras').replaceChildren()}
+function showLogin(){catalog=null;stopGrid();pageIndex=0;$('login').classList.remove('hidden');$('app').classList.add('hidden');$('logout').classList.add('hidden');resetView();$('cameras').replaceChildren()}
 function showApp(){ $('login').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');$('server').textContent=catalog.server;$('camera-count').textContent=catalog.cameras.length+' camera';openFromUrl() }
 async function boot(){try{catalog=await request('/catalog');showApp()}catch{showLogin()}}
 $('login-form').addEventListener('submit',async event=>{event.preventDefault();$('login-error').textContent='';try{const response=await fetch('/mobile/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('username').value,password:$('password').value})});if(!response.ok)throw Error(response.status===401?'Tài khoản hoặc mật khẩu không đúng':'Không đăng nhập được');$('password').value='';await boot()}catch(error){$('login-error').textContent=errorText(error)}});
@@ -14,6 +14,78 @@ try { size=[1,2,3].includes(+localStorage.cvSize)?+localStorage.cvSize:2 } catch
 function stopGrid(){
   grid?.abort()
   grid=null
+  if(!catalog){
+    $('recent').replaceChildren()
+    $('camera-list').replaceChildren()
+    $('find-camera').value=''
+  }
+}
+function cameraList(){
+  const query=$('find-camera').value.trim().toLocaleLowerCase('vi')
+  const list=$('camera-list')
+  list.replaceChildren()
+  catalog.cameras.forEach((camera,index)=>{
+    if(!camera.name.toLocaleLowerCase('vi').includes(query))return
+    const b=document.createElement('button')
+    b.textContent=camera.name
+    b.className=Math.floor(index/(size*size))===pageIndex?'visible-camera':''
+    b.onclick=()=>openLive(camera)
+    list.append(b)
+  })
+  if(!list.children.length)list.append(empty('Không tìm thấy camera'))
+}
+$('find-camera').oninput=cameraList
+function eventRow(item,title,detail,choose){
+  const button=row(title,detail,choose)
+  const preview=document.createElement('img')
+  preview.alt=''
+  preview.loading='lazy'
+  preview.decoding='async'
+  preview.className='event-preview'
+  preview.onerror=()=>{preview.hidden=true}
+  preview.src=api+'/clips/'+encodeURIComponent(item.id)+'/thumbnail'
+  button.prepend(preview)
+  return button
+}
+function showRecent(clips){
+  const root=$('recent')
+  root.replaceChildren()
+  for(const clip of clips.slice(0,12)){
+    const camera=catalog.cameras.find(c=>c.key===clip.key)
+    if(!camera)continue
+    root.append(eventRow(clip,camera.name,formatDate(clip.when)+' · '+Math.round(clip.lengthMs/1000)+' giây',()=>{
+      history.pushState({camera:true},'','#replayClip='+clip.id)
+      enter(camera,'replay',clip)
+    }))
+  }
+  if(!root.children.length)root.append(empty('Chưa có sự kiện'))
+}
+function watchRecent(signal){
+  let busy=false,previous=''
+  const refresh=async()=>{
+    if(busy||signal.aborted)return
+    busy=true
+    $('recent-refresh').disabled=true
+    try{
+      const clips=await request('/clips?recent=true',{signal})
+      if(signal.aborted)return
+      const signature=JSON.stringify(clips.map(c=>c.id))
+      if(signature!==previous)showRecent(clips)
+      previous=signature
+    }catch{
+      if(!signal.aborted){
+        previous=''
+        $('recent').replaceChildren(empty('Không tải được sự kiện. Hãy làm mới.'))
+      }
+    }finally{
+      busy=false
+      if(!signal.aborted)$('recent-refresh').disabled=false
+    }
+  }
+  $('recent-refresh').onclick=refresh
+  refresh()
+  const timer=setInterval(refresh,20000)
+  signal.addEventListener('abort',()=>clearInterval(timer),{once:true})
 }
 function renderCameras(){
   stopGrid()
@@ -30,6 +102,7 @@ function renderCameras(){
   $('next').disabled=pageIndex+1>=pages
   document.querySelectorAll('[data-size]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.size===size)))
   root.dataset.size=size
+  cameraList()
   if(!total){root.append(empty('Chưa có camera được cấp quyền'));return}
   const cams=catalog.cameras.slice(pageIndex*capacity,(pageIndex+1)*capacity)
   const params=new URLSearchParams()
@@ -51,6 +124,7 @@ function renderCameras(){
   })
   grid=new AbortController()
   const signal=grid.signal
+  watchRecent(signal)
   const timer=setInterval(()=>{
     for(const t of tiles)if(Date.now()-t.at>9000)t.state.textContent='Mất tín hiệu'
   },1500)
@@ -162,6 +236,7 @@ function play(path,title){
   video.onerror=()=>statusText('Không phát được video. Hãy chọn lại hoặc đăng nhập lại.')
   video.src=api+path
   $('player-media').append(video)
+  return video
 }
 function showLive(){
   const img=document.createElement('img')
@@ -353,6 +428,28 @@ async function switchMode(mode,clipId=null){
   if(mode==='live'||mode==='ptz')showLive()
   if(mode==='live')return
   try{
+    if(mode==='replay'&&clipId){
+      const clip=clipId
+      const day=clip.when.slice(0,10)
+      $('replay-day').value=day
+      const video=play('/clips/'+clip.id,'Sự kiện · '+formatDate(clip.when))
+      const start=parseTime(clip.when.slice(11,19))-(clip.beforeMs||0)/1000
+      const items=await request('/timeline/'+key+'/'+day,{signal}).catch(()=>[])
+      if(signal.aborted||!items.length)return
+      segments=items
+      scaleIndex=1
+      $('timeline').hidden=false
+      video.ontimeupdate=()=>{
+        if(!drag&&video===$('player-media').firstElementChild){
+          point=Math.max(0,Math.min(86399,start+video.currentTime))
+          draw()
+        }
+      }
+      video.ontimeupdate()
+      setCut()
+      layoutTime()
+      return
+    }
     if(mode==='ptz'){
       $('pad').hidden=true
       if(!catalog.ptz)return statusText('Chỉ quản trị viên có thể điều khiển PTZ.')
@@ -381,15 +478,7 @@ async function switchMode(mode,clipId=null){
         history.replaceState(history.state,'',events?'#clip='+item.id:'#camera='+key)
         play(base+'/'+item.id,title)
       }
-      const button=row(title,events?Math.round(item.lengthMs/1000)+' giây':day,choose)
-      const preview=document.createElement('img')
-      preview.alt=''
-      preview.loading='lazy'
-      preview.decoding='async'
-      preview.className='event-preview'
-      preview.onerror=()=>{preview.hidden=true}
-      preview.src=api+'/clips/'+encodeURIComponent(item.id)+'/thumbnail'
-      button.prepend(preview)
+      const button=eventRow(item,title,Math.round(item.lengthMs/1000)+' giây',choose)
       list.append(button)
       if(item===first)choose()
     }
@@ -424,7 +513,9 @@ async function openFromUrl(){
   if(!catalog)return
   resetView()
   const hash=new URLSearchParams(location.hash.slice(1))
-  const id=hash.get('clip')
+  const quick=hash.get('replayClip')
+  const id=quick||hash.get('clip')
+  let event
   let key=hash.get('camera')
   if(id){
     task=new AbortController()
@@ -432,11 +523,12 @@ async function openFromUrl(){
     try{
       const clips=await request('/clips',{signal})
       if(signal.aborted)return
-      key=clips.find(c=>c.id===id)?.key
+      event=clips.find(c=>c.id===id)
+      key=event?.key
     }catch{if(signal.aborted)return}
   }
   const camera=catalog.cameras.find(c=>c.key===key)
-  if(camera)return enter(camera,id?'events':'live',id)
+  if(camera)return enter(camera,quick?'replay':id?'events':'live',quick?event:id)
   renderCameras()
   if(id)$('camera-count').textContent='Clip không còn hoặc chưa được cấp quyền'
 }

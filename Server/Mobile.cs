@@ -137,7 +137,8 @@ sealed partial class Node{
                 .ToDictionary(c=>EventClip.Identity(c.Key),c=>c.Name);
             var keys=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c,true))
                 .ToDictionary(c=>EventClip.Identity(c.Key),c=>ChannelId.Of(c.Key));
-            return Results.Ok(EventClip.Load(Path.Combine(Folder,"Clips"),allowed,false)
+            var clips=EventClip.Load(Path.Combine(Folder,"Clips"),allowed,false);
+            return Results.Ok(clips.Take(ctx.Request.Query["recent"]=="true"?12:clips.Count)
                 .Select(c=>new{c.Id,c.Name,c.When,c.BeforeMs,c.LengthMs,key=keys[c.CameraId]}));
         });
         app.MapGet("/mobile/api/clips/{id}",(HttpContext ctx,string id)=>FindClip(ctx,id) is {} clip
