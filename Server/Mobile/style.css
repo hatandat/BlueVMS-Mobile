@@ -69,3 +69,9 @@
 #player #replay{grid-column:2;grid-row:2/6}
 #player #stage{max-height:62vh}
 }
+#items .row{padding:9px;gap:12px}
+#items .row>span:not(.arrow){flex:1;min-width:0}
+.event-preview{width:clamp(88px,30%,160px);aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#07111d;flex:none}
+.chosen .event-preview{outline:2px solid #46cfda}
+@media(max-width:420px){#items .row{gap:9px;font-size:14px}.event-preview{width:33%}}
+

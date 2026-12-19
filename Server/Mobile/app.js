@@ -382,6 +382,14 @@ async function switchMode(mode,clipId=null){
         play(base+'/'+item.id,title)
       }
       const button=row(title,events?Math.round(item.lengthMs/1000)+' giây':day,choose)
+      const preview=document.createElement('img')
+      preview.alt=''
+      preview.loading='lazy'
+      preview.decoding='async'
+      preview.className='event-preview'
+      preview.onerror=()=>{preview.hidden=true}
+      preview.src=api+'/clips/'+encodeURIComponent(item.id)+'/thumbnail'
+      button.prepend(preview)
       list.append(button)
       if(item===first)choose()
     }

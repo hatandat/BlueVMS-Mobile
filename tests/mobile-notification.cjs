@@ -37,7 +37,7 @@ for(const mode of ['closed','open','stale']){
     const nodes={}
     const element=()=>({
       classList:{toggle(){},add(){},remove(){},contains(){return false}},addEventListener(){},replaceChildren(){},
-      children:[],dataset:{},removeAttribute(){},append(child){this.firstElementChild=this.child=child;this.children.push(child)},showModal(){this.open=true}
+      children:[],dataset:{},removeAttribute(){},prepend(child){this.children.unshift(child)},append(child){this.firstElementChild=this.child=child;this.children.push(child)},showModal(){this.open=true}
     })
     const document={getElementById:key=>nodes[key]??=element(),createElement:element,querySelectorAll:()=>[]}
     const clips=['b'.repeat(32),id].map(id=>({id,key:'cam',name:'Gate',when:new Date().toISOString(),lengthMs:1000}))
@@ -49,6 +49,7 @@ for(const mode of ['closed','open','stale']){
     await new Promise(resolve=>setImmediate(resolve))
     assert.equal(nodes.player.hidden,false)
     assert.equal(nodes['player-media'].child.src,'/mobile/api/clips/'+id)
+    assert.equal(nodes.items.children[1].children[0].src,'/mobile/api/clips/'+id+'/thumbnail')
     const frame=nodes['player-media']
     await app.switchMode('replay')
     assert.equal(nodes['player-title'].textContent,'Xem lại')

@@ -140,13 +140,9 @@ sealed partial class Node{
             return Results.Ok(EventClip.Load(Path.Combine(Folder,"Clips"),allowed,false)
                 .Select(c=>new{c.Id,c.Name,c.When,c.BeforeMs,c.LengthMs,key=keys[c.CameraId]}));
         });
-        app.MapGet("/mobile/api/clips/{id}",(HttpContext ctx,string id)=>{
-            var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
-            var allowed=state.Data.Settings.Cameras.Where(c=>!c.Removed&&state.Data.Policy.Allowed(user,c,true))
-                .ToDictionary(c=>EventClip.Identity(c.Key),c=>c.Name);
-            var clip=EventClip.Load(Path.Combine(Folder,"Clips"),allowed,false).SingleOrDefault(c=>c.Id==id);
-            return clip==null?Results.NotFound():Results.File(clip.FilePath,"video/mp4",enableRangeProcessing:true);
-        });
+        app.MapGet("/mobile/api/clips/{id}",(HttpContext ctx,string id)=>FindClip(ctx,id) is {} clip
+            ?Results.File(clip.FilePath,"video/mp4",enableRangeProcessing:true):Results.NotFound());
+        app.MapGet("/mobile/api/clips/{id}/thumbnail",Thumbnail);
         app.MapGet("/mobile/api/live/{key}",async (HttpContext ctx,string key,bool main)=>{
             var camera=MobileAllowed(ctx,key);if(camera==null){ctx.Response.StatusCode=404;return;}
             ctx.Response.ContentType="multipart/x-mixed-replace; boundary=frame";
@@ -184,6 +180,52 @@ sealed partial class Node{
             finally{if(!process.HasExited)process.Kill(true);}
             }finally{conversions.Release();}
         });
+    }
+    record MobileClip(string Id,string Key,int BeforeMs,int LengthMs,bool Demo){
+        public string FilePath{get;init;}="";
+    }
+    MobileClip? FindClip(HttpContext ctx,string id){
+        if(!Guid.TryParseExact(id,"N",out _))return null;
+        var state=(State)ctx.Items["state"]!;
+        var user=(string)ctx.Items["user"]!;
+        var path=Path.Combine(Folder,"Clips",id);
+        try{
+            var clip=System.Text.Json.JsonSerializer.Deserialize<MobileClip>(File.ReadAllBytes(path+".json"));
+            if(clip==null||clip.Demo||clip.Id!=id||clip.LengthMs is <=0 or >180000||!File.Exists(path+".mp4"))return null;
+            if(!state.Data.Settings.Cameras.Any(c=>!c.Removed&&EventClip.Identity(c.Key)==clip.Key&&state.Data.Policy.Allowed(user,c,true)))return null;
+            return clip with{FilePath=path+".mp4"};
+        }catch(Exception ex)when(ex is IOException or System.Text.Json.JsonException){return null;}
+    }
+    readonly SemaphoreSlim previews=new(2);
+    readonly Dictionary<string,byte[]> images=new();
+    async Task<IResult> Thumbnail(HttpContext ctx,string id){
+        var clip=FindClip(ctx,id);
+        if(clip==null)return Results.NotFound();
+        await previews.WaitAsync(ctx.RequestAborted);
+        try{
+            lock(images)if(images.TryGetValue(id,out var hit))return Results.Bytes(hit,"image/jpeg");
+            using var limit=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+            limit.CancelAfter(10000);
+            var info=EventClip.FF();
+            info.RedirectStandardOutput=true;
+            var offset=Math.Clamp(clip.BeforeMs,0,Math.Max(0,clip.LengthMs-EventClip.Step))/1000d;
+            foreach(var arg in new[]{"-nostdin","-v","error","-threads","1","-ss",offset.ToString(CultureInfo.InvariantCulture),
+                "-i",clip.FilePath,"-frames:v","1","-vf","scale=320:180","-c:v","mjpeg","-threads","1","-q:v","4","-f","image2pipe","pipe:1"})
+                info.ArgumentList.Add(arg);
+            using var process=Process.Start(info)!;
+            using var kill=limit.Token.Register(()=>{try{process.Kill(true);}catch{}});
+            process.BeginErrorReadLine();
+            using var output=new MemoryStream();
+            await process.StandardOutput.BaseStream.CopyToAsync(output,limit.Token);
+            await process.WaitForExitAsync(limit.Token);
+            if(process.ExitCode!=0||output.Length==0)return Results.NotFound();
+            var data=output.ToArray();
+            lock(images){
+                if(images.Count>=256)images.Remove(images.Keys.First());
+                images[id]=data;
+            }
+            return Results.Bytes(data,"image/jpeg");
+        }finally{previews.Release();}
     }
     readonly System.Collections.Concurrent.ConcurrentDictionary<string,byte> motorLocks=new();
     static Camera? MobileAllowed(HttpContext ctx,string key){
