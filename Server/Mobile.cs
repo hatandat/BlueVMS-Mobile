@@ -127,6 +127,13 @@ sealed partial class Node{
             ctx.Response.Cookies.Delete("cv_session",new CookieOptions{Path="/mobile"});
             return Results.NoContent();
         });
+        app.MapGet("/mobile/api/signal/{key}",async (HttpContext ctx,string key)=>{
+            var camera=MobileAllowed(ctx,key);
+            if(camera==null)return Results.NotFound();
+            var state=(State)ctx.Items["state"]!;
+            bool online=await state.Relay.Check(camera,ctx.RequestAborted);
+            return Results.Ok(new{online});
+        }).RequireRateLimiting("probes");
         app.MapGet("/mobile/api/alerts",(HttpContext ctx)=>{
             var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
             return Results.Ok(state.Data.Settings.Cameras.Where(c=>!c.Removed&&c.Mode!="Disabled"&&state.Data.Policy.Allowed(user,c,true))

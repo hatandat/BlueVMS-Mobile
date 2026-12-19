@@ -44,7 +44,7 @@ for(const mode of ['closed','open','stale']){
     clips.unshift({...clips[0],key:'different',id:'other'})
     const fetch=async path=>({ok:true,status:200,json:async()=>path==='/mobile/api/catalog'?{cameras:[{key:'cam',name:'Gate'}]}:path.includes('/timeline/')?[{id:'record',start:3600,end:3900}]:clips})
     const app=vm.createContext({document,fetch,window:{...element(),scrollTo(){}},AbortController,navigator:{},location:new URL(target),
-      history:{replaceState(){},pushState(state,unused,url){app.location.hash=url}},URLSearchParams,clearInterval})
+      history:{replaceState(){},pushState(state,unused,url){app.location.hash=url}},URLSearchParams,clearInterval,setTimeout(){}})
     vm.runInContext(read('app.js'),app)
     await new Promise(resolve=>setImmediate(resolve))
     assert.equal(nodes.player.hidden,false)

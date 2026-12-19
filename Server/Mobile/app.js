@@ -4,8 +4,8 @@ let catalog=null
 const formatDate=value=>new Date(value).toLocaleString('vi-VN',{dateStyle:'short',timeStyle:'medium'});
 const errorText=error=>error?.message||'Không kết nối được máy chủ';
 async function request(path,options={}){const response=await fetch(api+path,{credentials:'same-origin',cache:'no-store',...options});if(response.status===401){showLogin();throw Error('Phiên đăng nhập đã hết hạn')}if(!response.ok)throw Error('Lỗi máy chủ '+response.status);return response.status===204?null:response.json()}
-function showLogin(){catalog=null;stopGrid();pageIndex=0;$('login').classList.remove('hidden');$('app').classList.add('hidden');$('logout').classList.add('hidden');resetView();$('cameras').replaceChildren()}
-function showApp(){ serverClock(catalog.now);$('stay-open').hidden=!catalog.ptz; slots=catalog.cameras.slice();chosen=-1; $('login').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');$('server').textContent=catalog.server;$('camera-count').textContent=catalog.cameras.length+' kênh';openFromUrl() }
+function showLogin(){monitor?.abort();catalog=null;stopGrid();pageIndex=0;$('login').classList.remove('hidden');$('app').classList.add('hidden');$('logout').classList.add('hidden');resetView();$('cameras').replaceChildren()}
+function showApp(){ serverClock(catalog.now);$('stay-open').hidden=!catalog.ptz; slots=catalog.cameras.slice();chosen=-1; $('login').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');$('server').textContent=catalog.server;$('camera-count').textContent=catalog.cameras.length+' kênh';openFromUrl();startMonitor() }
 async function boot(){try{catalog=await request('/catalog');showApp()}catch{showLogin()}}
 $('login-form').addEventListener('submit',async event=>{event.preventDefault();$('login-error').textContent='';try{const response=await fetch('/mobile/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('username').value,password:$('password').value})});if(!response.ok)throw Error(response.status===401?'Tài khoản hoặc mật khẩu không đúng':'Không đăng nhập được');$('password').value='';await boot()}catch(error){$('login-error').textContent=errorText(error)}});
 $('logout').onclick=async()=>{try{const registration=await navigator.serviceWorker?.getRegistration();const subscription=await registration?.pushManager.getSubscription();if(subscription){await request('/push-remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(subscription.toJSON())});await subscription.unsubscribe()}}catch{}try{await request('/logout',{method:'POST'})}catch{}showLogin()};
@@ -108,6 +108,70 @@ function activate(tile,index,camera){
   tile.oncontextmenu=e=>{e.preventDefault();chosen=index;highlight();if(camera)contextFor(e,camera)}
 }
 
+// A fresh frame takes precedence over a background RTSP probe.
+let monitor=null
+function paintSignals(){
+  if(!catalog)return
+  const now=Date.now(), map=new Map()
+  for(const c of catalog.cameras){
+    const live=now-(c.frameAt||0)<9000
+    const signal=live?'online':now-(c.checkedAt||0)<120000?c.signal:'pending'
+    map.set(c.key,{signal,alarm:c.alarmUntil>now})
+  }
+  const banner=$('signal-summary')
+  const values=[...map.values()]
+  const count=s=>values.filter(v=>v.signal===s).length
+  banner.textContent=count('online')+' online · '+count('offline')+' mất tín hiệu · '+count('pending')+' chờ kiểm tra'
+  const alarms=values.filter(v=>v.alarm).length
+  if(alarms)banner.textContent+=' · '+alarms+' báo động'
+  if(catalog.alertError)banner.textContent+=' · Chưa nhận được trạng thái báo động'
+  banner.classList.toggle('warning',!!alarms||!!catalog.alertError)
+  const title=$('camera-name')
+  title.dataset.channel=selected?.key||''
+  for(const el of document.querySelectorAll('[data-channel]')){
+    const v=map.get(el.dataset.channel)
+    if(!v){el.removeAttribute('data-signal');el.classList.remove('alarming');continue}
+    el.dataset.signal=v.signal
+    el.classList.toggle('alarming',v.alarm)
+    const status=v.signal==='online'?'Online':v.signal==='offline'?'Mất tín hiệu':'Chờ kiểm tra'
+    el.setAttribute('aria-label',(el.classList.contains('tile')?el.title:el.textContent)+' · '+status+(v.alarm?' · Báo động':''))
+    if(el.closest('#camera-list'))el.title=el.textContent+' · '+status+(v.alarm?' · Báo động':'')
+  }
+}
+function startMonitor(){
+  monitor?.abort()
+  monitor=new AbortController()
+  const {signal}=monitor, data=catalog
+  let cursor=0
+  async function poll(){
+    if(signal.aborted||catalog!==data)return
+    if(!document.hidden)try{
+      const values=await request('/alerts',{signal,cache:'no-store'})
+      data.alertError=false
+      for(const c of data.cameras)c.alarmUntil=Object.hasOwn(values,c.key)?Date.now()+4500:0
+    }catch{data.alertError=true}
+    if(!signal.aborted){paintSignals();setTimeout(poll,3000)}
+  }
+  async function probe(){
+    if(signal.aborted||catalog!==data)return
+    const list=data.cameras
+    if(!document.hidden&&list.length){
+      const due=c=>Date.now()-(c.frameAt||0)>9000&&Date.now()-(c.checkedAt||0)>45000
+      let c=selected&&due(selected)?selected:null
+      for(let i=0;!c&&i<list.length;i++){
+        const next=list[cursor++%list.length]
+        if(due(next))c=next
+      }
+      if(c)try{
+        const {online}=await request('/signal/'+encodeURIComponent(c.key),{signal,cache:'no-store'})
+        c.signal=online==null?'pending':online?'online':'offline'
+        c.checkedAt=Date.now()
+      }catch{}
+    }
+    if(!signal.aborted)setTimeout(probe,650)
+  }
+  poll();probe()
+}
 function cameraList(){
   const query=($('find-camera').value||'').trim().toLocaleLowerCase('vi')
   const list=$('camera-list')
@@ -116,6 +180,7 @@ function cameraList(){
     if(!camera.name.toLocaleLowerCase('vi').includes(query))return
     const b=document.createElement('button')
     b.textContent=camera.name
+    b.dataset.channel=camera.key
     b.className=Math.floor(slots.indexOf(camera)/(size*size))===pageIndex?'visible-camera':''
     b.classList.toggle('current',selected===camera||(!selected&&slots[chosen]===camera))
     b.draggable=true
@@ -125,6 +190,7 @@ function cameraList(){
     list.append(b)
   })
   if(!list.children.length)list.append(empty('Không tìm thấy camera'))
+  paintSignals()
 }
 $('find-camera').oninput=cameraList
 function eventRow(item,title,detail,choose){
@@ -214,6 +280,7 @@ function renderCameras(){
     params.append('key',camera.key)
     tile.className='tile'
     tile.title=camera.name
+    tile.dataset.channel=camera.key
     const img=document.createElement('img')
     img.alt=''
     const label=document.createElement('span')
@@ -223,7 +290,7 @@ function renderCameras(){
     tile.append(img,state,label,document.createElement('time'))
     img.draggable=false
     root.append(tile)
-    tiles.push({img,state,at:Date.now(),url:null})
+    tiles.push({img,state,camera,at:Date.now(),url:null})
   })
   highlight()
   grid=new AbortController()
@@ -232,7 +299,11 @@ function renderCameras(){
   if(!displaySecret)watchRecent(signal)
   if(!tiles.length)return
   const timer=setInterval(()=>{
-    for(const t of tiles)if(Date.now()-t.at>9000)t.state.textContent='Mất tín hiệu'
+    for(const t of tiles)if(Date.now()-t.at>9000){
+      t.state.textContent='Mất tín hiệu'
+      t.camera.signal='offline';t.camera.checkedAt=Date.now()
+    }
+    paintSignals()
   },1500)
   signal.addEventListener('abort',()=>{
     clearInterval(timer)
@@ -276,7 +347,7 @@ async function readGrid(params,tiles,signal){
       const old=tile.url
       tile.img.src=tile.url=URL.createObjectURL(new Blob([jpeg],{type:'image/jpeg'}))
       if(old)URL.revokeObjectURL(old)
-      tile.at=Date.now()
+      tile.camera.frameAt=tile.at=Date.now()
       tile.state.textContent=''
     }
   }finally{await reader.cancel().catch(()=>{})}
