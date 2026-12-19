@@ -18,7 +18,7 @@ sealed partial class Node{
             var asset=typeof(Node).Assembly.GetManifestResourceStream("Mobile."+file);
             if(asset==null)return Results.NotFound();
             if(file=="sw.js")ctx.Response.Headers["Service-Worker-Allowed"]="/mobile/";
-            ctx.Response.Headers.ContentSecurityPolicy="default-src 'self'; frame-ancestors 'none'; object-src 'none'";
+            ctx.Response.Headers.ContentSecurityPolicy="default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'";
             var mime=file.EndsWith(".png")?"image/png":file.EndsWith(".js")?"text/javascript":file.EndsWith(".css")?"text/css":file.EndsWith(".svg")?"image/svg+xml":file.EndsWith(".webmanifest")?"application/manifest+json":"text/html";
             return Results.Stream(asset,mime);
         });
@@ -36,7 +36,51 @@ sealed partial class Node{
         }).RequireRateLimiting("login");
     }
     static readonly SemaphoreSlim conversions=new(2);
+    // Relay sends a four-byte little-endian length followed by one JPEG.
+    sealed class TileSink(int slot,System.Threading.Channels.ChannelWriter<(int,byte[])> queue):MemoryStream{
+        long next;
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer,CancellationToken token=default){
+            token.ThrowIfCancellationRequested();
+            if(Environment.TickCount64>=next){
+                next=Environment.TickCount64+180;
+                queue.TryWrite((slot,buffer.ToArray()));
+            }
+            return ValueTask.CompletedTask;
+        }
+    }
+    async Task GridStream(HttpContext ctx){
+        var keys=ctx.Request.Query["key"];
+        if(keys.Count is <1 or >9||keys.Distinct().Count()!=keys.Count){ctx.Response.StatusCode=400;return;}
+        var cams=keys.Select(key=>MobileAllowed(ctx,key!)).ToArray();
+        if(cams.Any(c=>c==null)){ctx.Response.StatusCode=404;return;}
+        var relay=((State)ctx.Items["state"]!).Relay;
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+        var queue=System.Threading.Channels.Channel.CreateBounded<(int,byte[])>(new System.Threading.Channels.BoundedChannelOptions(12){
+            SingleReader=true,FullMode=System.Threading.Channels.BoundedChannelFullMode.DropOldest});
+        async Task Pump(Camera camera,int slot){
+            using var sink=new TileSink(slot,queue.Writer);
+            while(!stop.IsCancellationRequested){
+                try{await relay.Send(camera,false,sink,stop.Token);}
+                catch(Exception) when(!stop.IsCancellationRequested){}
+                await Task.Delay(3000,stop.Token);
+            }
+        }
+        ctx.Response.ContentType="application/octet-stream";
+        ctx.Response.Headers["X-Accel-Buffering"]="no";
+        var pumps=cams.Select((c,i)=>Pump(c!,i)).ToArray();
+        try{
+            await foreach(var (slot,frame) in queue.Reader.ReadAllAsync(stop.Token)){
+                await ctx.Response.Body.WriteAsync(new byte[]{(byte)slot},stop.Token);
+                await ctx.Response.Body.WriteAsync(frame,stop.Token);
+                await ctx.Response.Body.FlushAsync(stop.Token);
+            }
+        }finally{
+            stop.Cancel();
+            await Task.WhenAll(pumps).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
     void MobileRoutes(WebApplication app){
+        app.MapGet("/mobile/api/grid",GridStream);
         app.MapGet("/mobile/",()=>Results.Redirect("/mobile/assets/index.html"));
         app.MapGet("/mobile/api/catalog",(HttpContext ctx)=>{
             var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;

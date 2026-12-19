@@ -36,8 +36,8 @@ for(const mode of ['closed','open','stale']){
 
     const nodes={}
     const element=()=>({
-      classList:{add(){},remove(){}},addEventListener(){},replaceChildren(){},
-      append(child){this.child=child},showModal(){this.open=true}
+      classList:{add(){},remove(){},contains(){return false}},addEventListener(){},replaceChildren(){},
+      dataset:{},append(child){this.child=child},showModal(){this.open=true}
     })
     const document={getElementById:key=>nodes[key]??=element(),createElement:element,querySelectorAll:()=>[]}
     const clips=['b'.repeat(32),id].map(id=>({id,name:'Gate',when:new Date().toISOString(),lengthMs:1000}))
