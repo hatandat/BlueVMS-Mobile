@@ -14,7 +14,8 @@ sealed partial class Node{
     readonly Lock pushGate=new();
     readonly Dictionary<string,SavedPush> subscriptions=[];
     ECDsa? vapid;
-    static readonly HttpClient pushHttp=new(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false}){Timeout=TimeSpan.FromSeconds(15)};
+    static readonly HttpClient defaultPushHttp=new(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false}){Timeout=TimeSpan.FromSeconds(15)};
+    HttpClient pushHttp=defaultPushHttp;
     static string B64(byte[] bytes)=>Convert.ToBase64String(bytes).TrimEnd('=').Replace('+','-').Replace('/','_');
     static byte[] Un64(string value)=>Convert.FromBase64String(value.Replace('-','+').Replace('_','/')+new string('=',(4-value.Length%4)%4));
     static byte[] Public(ECParameters key)=>[4,..key.Q.X!,..key.Q.Y!];
