@@ -37,3 +37,35 @@
 [data-dir=down]{grid-area:3/2}
 [data-dir=in]{grid-area:3/3}
 [data-dir=out]{grid-area:3/1}
+.time-tools{display:flex;align-items:end;gap:8px;margin:10px 0}
+.time-tools input,.time-tools select,.time-tools label{min-width:0;flex:1;font-size:16px}
+.time-tools label{color:#a7bed1;font-size:13px}
+.time-tools label input{margin-top:6px}
+#axis{max-width:135px}
+#refresh-day,.scale button{height:46px;min-width:44px;font-size:21px}
+#timeline:not([hidden]){display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+#timeline.vertical:not([hidden]){grid-template-columns:minmax(144px,1fr) minmax(125px,1.5fr)}
+#ruler,#trim{border-radius:14px;background:#121f31;border:1px solid #253951;padding:10px;min-width:0}
+.scale,.legend{display:flex;align-items:center;justify-content:space-between}
+.scale button{background:none;border:0;color:#6dd7de}
+.scale button:disabled{opacity:.3}
+#at{font:600 18px monospace;color:#ecf9ff}
+#ticks{width:100%;height:92px;display:block;touch-action:none;cursor:grab;background:#0b1626;border-radius:8px}
+#ticks:active{cursor:grabbing}
+.vertical #ticks{height:300px}
+.legend{font-size:12px;color:#39c7bb;gap:6px;flex-wrap:wrap;padding-top:8px}
+#span-label{color:#f6b95b}
+#trim .section-title{flex-wrap:wrap;gap:0}
+#trim input{padding:10px;width:100%;min-height:44px}
+#save-mp4{width:100%;margin-top:6px}
+#save-mp4:disabled{opacity:.45}
+#cut-result{font-size:14px;margin:8px 0 0}
+#cut-result a{color:#6dd7de}
+@media(max-width:600px){.vertical .time-tools{display:block}.vertical label{display:block;margin:8px 0}.vertical #at{font-size:14px}.vertical .scale button{min-width:26px}.vertical #trim{padding:8px}.vertical #trim input{padding:3px}#timeline.vertical:not([hidden]){gap:6px}}
+@media(min-width:640px) and (orientation:landscape){
+#player:not([hidden]):has(#replay:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) minmax(330px,1fr);column-gap:16px}
+#player .viewer-top{grid-column:1/-1}
+#player #stage,#player nav,#player-status{grid-column:1;width:100%}
+#player #replay{grid-column:2;grid-row:2/6}
+#player #stage{max-height:62vh}
+}

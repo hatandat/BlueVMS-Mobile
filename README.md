@@ -4,9 +4,9 @@ PWA tiếng Việt cho CameraView Server trên Android và iOS. Chọn camera đ
 
 ## Tích hợp
 
-Kho này chứa phần mobile. Cần mã nguồn CameraView Server tương thích (.NET 10 Windows) và FFmpeg có libx264, AAC. Sao chép Server/Mobile, Mobile.cs và Push.cs vào thư mục Server tương ứng. Từ thư mục gốc CameraView, áp dụng các thay đổi tích hợp trong integration.patch bằng git apply. Nếu bản server đã tích hợp mobile thì bỏ qua bước này.
+Kho này chứa phần mobile. Cần mã nguồn CameraView Server tương thích (.NET 10 Windows) và FFmpeg có libx264, AAC. Sao chép Server/Mobile, Mobile.cs, MobileTimeline.cs và Push.cs vào thư mục Server tương ứng. Từ thư mục gốc CameraView, áp dụng các thay đổi tích hợp trong integration.patch bằng git apply. Nếu bản server đã tích hợp mobile thì bỏ qua bước này.
 
-Chạy `dotnet build Server/CameraView.Server.csproj -c Release` và cập nhật dịch vụ trong thời gian bảo trì. Giao diện được nhúng trong DLL. Bản ghi phát từ đầu, tối đa hai lượt chuyển mã đồng thời. Clip MP4 hỗ trợ tua.
+Chạy `dotnet build Server/CameraView.Server.csproj -c Release` và cập nhật dịch vụ trong thời gian bảo trì. Giao diện được nhúng trong DLL. Hỗ trợ tối đa hai lượt chuyển mã đồng thời. Cần Ptz.cs của CameraView ở thư mục gốc. PTZ dành cho quản trị viên. Clip MP4 hỗ trợ tua.
 
 ## Cài trên điện thoại
 
@@ -16,3 +16,11 @@ Chạy `dotnet build Server/CameraView.Server.csproj -c Release` và cập nhậ
 4. Tạo chuyển động thử khi đã đóng ứng dụng. Chạm thông báo và đối chiếu camera, thời gian với lịch sử. Sau 12 giờ hoặc khi cấu hình đổi, đăng nhập lại để xem clip.
 
 Giữ dữ liệu Runtime, khóa và cấu hình camera ngoài Git. GitHub Pages không cung cấp API của CameraView.
+
+## Xem lại và cắt MP4
+
+Chọn camera → Xem lại → ngày ghi hình. Kéo vạch thời gian hoặc chạm vùng xanh để phát. Dùng + và − để đổi tỷ lệ. Chế độ tự động đặt dòng thời gian dọc khi cửa sổ nằm ngang và rộng từ 640 px, ngang trong các trường hợp khác. Lựa chọn thủ công được lưu trên thiết bị.
+
+Chọn giờ bắt đầu theo đồng hồ máy chủ và nhập từ 1 đến 60 phút. Bấm Tải MP4 khi đã có đủ bản ghi liên tục. Máy chủ ghép các đoạn MKV đã đóng, kể cả qua nửa đêm. Trình duyệt nhận toàn bộ tệp trước khi lưu. Nên chọn đoạn ngắn nếu bộ nhớ điện thoại hạn chế.
+
+Nếu đã tích hợp bản trước, cập nhật các tệp mobile, thêm MobileTimeline.cs và kiểm tra Server/CameraView.Server.csproj có Compile Include="../Ptz.cs". Biên dịch lại dịch vụ. Chạy `node tests/mobile-notification.cjs` để kiểm tra giao diện mô phỏng.

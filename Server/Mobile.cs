@@ -81,6 +81,13 @@ sealed partial class Node{
     }
     void MobileRoutes(WebApplication app){
         app.MapGet("/mobile/api/grid",GridStream);
+        app.MapPost("/mobile/api/export/{key}/{day}",ExportMobile);
+        app.MapGet("/mobile/api/timeline/{key}/{day}",(HttpContext ctx,string key,string day)=>{
+            var camera=MobileAllowed(ctx,key);
+            if(camera==null)return Results.NotFound();
+            return Results.Ok(Segments(((State)ctx.Items["state"]!).Data.Settings,camera,day)
+                .OrderBy(s=>s.Start).Select(s=>new{s.Id,s.Start,s.End}).ToArray());
+        });
         app.MapGet("/mobile/",()=>Results.Redirect("/mobile/assets/index.html"));
         app.MapGet("/mobile/api/catalog",(HttpContext ctx)=>{
             var state=(State)ctx.Items["state"]!;var user=(string)ctx.Items["user"]!;
@@ -165,6 +172,9 @@ sealed partial class Node{
             if(!await conversions.WaitAsync(0,ctx.RequestAborted)){ctx.Response.StatusCode=429;return;}
             try{
             var info=new ProcessStartInfo(StreamWorker.Exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            if(int.TryParse(ctx.Request.Query["offset"],out var offset)&&offset is >0 and <86400){
+                info.ArgumentList.Add("-ss");info.ArgumentList.Add(offset.ToString());
+            }
             foreach(var arg in new[]{"-v","error","-i",file.Path,"-map","0:v:0","-map","0:a?","-c:v","libx264","-threads","2","-g","30","-preset","veryfast","-pix_fmt","yuv420p","-c:a","aac","-movflags","frag_keyframe+empty_moov+default_base_moof","-f","mp4","pipe:1"})info.ArgumentList.Add(arg);
             using var process=Process.Start(info)!;
             process.BeginErrorReadLine();

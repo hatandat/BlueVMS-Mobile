@@ -14,7 +14,27 @@
 <div id="stage"><div id="player-media"></div><strong id="player-title"></strong></div>
 <nav aria-label="Chế độ camera"><button data-mode="replay">Xem lại</button><button data-mode="events">Sự kiện</button><button data-mode="ptz">PTZ</button></nav>
 <p id="player-status" role="status"></p>
-<section id="replay" hidden><input id="replay-day" type="date" aria-label="Ngày ghi hình"></section>
+<section id="replay" hidden>
+<div class="time-tools">
+<input id="replay-day" type="date" aria-label="Ngày ghi hình">
+<select id="axis" aria-label="Hướng dòng thời gian"><option value="auto">Tự động</option><option value="x">Ngang</option><option value="y">Dọc</option></select>
+<button class="soft" id="refresh-day" aria-label="Cập nhật bản ghi">↻</button>
+</div>
+<div id="timeline" hidden>
+<div id="ruler">
+<div class="scale"><button id="zoom-out" aria-label="Thu nhỏ">−</button><output id="at"></output><button id="zoom-in" aria-label="Phóng to">+</button></div>
+<canvas id="ticks" tabindex="0" role="slider" aria-label="Thời điểm xem lại" aria-valuemin="0" aria-valuemax="86399"></canvas>
+<div class="legend"><span>Đã ghi</span><span id="span-label"></span></div>
+</div>
+<form id="trim">
+<div class="section-title"><strong>✂  Cắt video</strong><button type="button" class="text-button" id="use-time">Lấy giờ đang xem</button></div>
+<div class="time-tools">
+<label>Bắt đầu<input type="time" id="cut-start" step="1" required></label>
+<label>Số phút<input type="number" inputmode="numeric" min="1" max="60" value="1" id="minutes" required></label>
+</div>
+<button class="primary" id="save-mp4">Tải MP4</button>
+<p id="cut-result" role="status"></p>
+</form></div></section>
 <section id="events" hidden><button id="enable-notify" class="soft">Bật thông báo</button></section>
 <section id="ptz" hidden><div id="pad">
 <button data-dir="up" aria-label="Lên">↑</button><button data-dir="left" aria-label="Trái">←</button><button data-dir="right" aria-label="Phải">→</button><button data-dir="down" aria-label="Xuống">↓</button><button data-dir="in">Zoom +</button><button data-dir="out">Zoom −</button>

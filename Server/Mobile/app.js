@@ -174,11 +174,173 @@ function mark(button){
   for(const b of $('items').children)b.classList.toggle('chosen',b===button)
   window.scrollTo(0,0)
 }
+const widths=[60,300,900,3600,14400,43200,86400]
+const ticks=$('ticks')
+let segments=[],point=0,scaleIndex=3,drag=null,vertical=false
+const clock=sec=>new Date(Math.floor(sec)*1000).toISOString().slice(11,19)
+const clampTime=sec=>Math.max(0,Math.min(86399,Math.round(sec)))
+const parseTime=value=>value.split(':').reduce((sum,v,i)=>sum+Number(v)*[3600,60,1][i],0)
+try{$('axis').value=localStorage.cvAxis||'auto'}catch{}
+function layoutTime(){
+  const axis=$('axis').value
+  vertical=axis==='y'||(axis==='auto'&&window.innerWidth>window.innerHeight&&window.innerWidth>=640)
+  $('timeline').classList.toggle('vertical',vertical)
+  draw()
+}
+$('axis').onchange=()=>{
+  try{localStorage.cvAxis=$('axis').value}catch{}
+  layoutTime()
+}
+window.addEventListener('resize',layoutTime)
+$('refresh-day').onclick=()=>chooseMode('replay')
+function draw(){
+  if(currentMode!=='replay'||!segments.length||$('timeline').hidden)return
+  const w=ticks.clientWidth,h=ticks.clientHeight
+  if(!w||!h)return
+  const ratio=Math.min(3,window.devicePixelRatio||1)
+  ticks.width=w*ratio;ticks.height=h*ratio
+  const ctx=ticks.getContext('2d')
+  ctx.scale(ratio,ratio)
+  const length=vertical?h:w,span=widths[scaleIndex]
+  const left=point-span/2
+  const pos=t=>(t-left)*length/span
+  const rect=(x,y,a,b,color)=>{
+    ctx.fillStyle=color
+    if(vertical)ctx.fillRect(w-y-b,x,b,a)
+    else ctx.fillRect(x,y,a,b)
+  }
+  const step=[10,60,180,600,3600,7200,14400][scaleIndex]
+  const minor=step/5
+  ctx.font='12px system-ui'
+  ctx.textAlign=vertical?'right':'center'
+  for(let t=Math.max(0,Math.ceil(left/minor)*minor);t<=Math.min(86400,left+span);t+=minor){
+    const x=pos(t),major=t%step===0
+    rect(x,48,1,major?15:7,major?'#90afc5':'#405269')
+    if(major){
+      ctx.fillStyle='#ccdeee'
+      const label=t===86400?'24:00':clock(t).slice(scaleIndex===0?3:0,scaleIndex===0?8:5)
+      ctx.fillText(label,vertical?w-70:x,vertical?x+4:81)
+    }
+  }
+  for(const s of segments){
+    if(s.end<left||s.start>left+span)continue
+    rect(pos(s.start),18,Math.max(1,pos(s.end)-pos(s.start)),25,'#39c7bb')
+  }
+  const from=parseTime($('cut-start').value)
+  if($('cut-start').value)rect(pos(from),9,Number($('minutes').value)*60*length/span,6,'#f6b95b')
+  rect(length/2-1,0,2,68,'#fff')
+  $('at').textContent=clock(point)
+  ticks.setAttribute('aria-valuenow',Math.floor(point))
+  ticks.setAttribute('aria-valuetext',clock(point))
+  $('span-label').textContent='Đoạn cắt  ·  '+(span>=3600?span/3600+' giờ':span/60+' phút')
+  $('zoom-out').disabled=scaleIndex===widths.length-1
+  $('zoom-in').disabled=scaleIndex===0
+}
+$('zoom-out').onclick=()=>{scaleIndex=Math.min(widths.length-1,scaleIndex+1);draw()}
+$('zoom-in').onclick=()=>{scaleIndex=Math.max(0,scaleIndex-1);draw()}
+function setCut(){
+  $('cut-start').value=clock(point)
+  draw()
+}
+$('use-time').onclick=setCut
+$('minutes').oninput=draw
+$('cut-start').oninput=draw
+function seekTime(time,manual=true){
+  point=clampTime(time)
+  if(manual)setCut()
+  draw()
+  const s=segments.findLast(s=>s.start<=point&&point<s.end)
+  if(!s){
+    clearMedia()
+    return statusText('Không có hình tại mốc này. Chọn vùng xanh trên dòng thời gian.')
+  }
+  const begin=point
+  play('/videos/'+selected.key+'/'+$('replay-day').value+'/'+s.id+'?offset='+(begin-s.start),'')
+  const video=$('player-media').firstElementChild
+  video.ontimeupdate=()=>{
+    if(!drag&&video===$('player-media').firstElementChild){
+      point=Math.min(86399,begin+video.currentTime)
+      draw()
+    }
+  }
+  video.onended=()=>{
+    if(video!==$('player-media').firstElementChild||drag)return
+    const next=segments[segments.indexOf(s)+1]
+    if(next&&next.start<=s.end+0.55)seekTime(next.start,false)
+    else statusText('Đã hết đoạn ghi liên tục.')
+  }
+}
+function coord(e){return vertical?e.clientY:e.clientX}
+ticks.onpointerdown=e=>{
+  if(drag||!e.isPrimary)return
+  ticks.setPointerCapture(e.pointerId)
+  drag={id:e.pointerId,start:coord(e),time:point}
+}
+ticks.onpointermove=e=>{
+  if(drag?.id!==e.pointerId)return
+  point=clampTime(drag.time+(drag.start-coord(e))*widths[scaleIndex]/(vertical?ticks.clientHeight:ticks.clientWidth))
+  draw()
+}
+ticks.onpointerup=e=>{
+  if(drag?.id!==e.pointerId)return
+  const box=ticks.getBoundingClientRect()
+  if(Math.abs(coord(e)-drag.start)<4)point=drag.time+((coord(e)-(vertical?box.top:box.left))/(vertical?box.height:box.width)-.5)*widths[scaleIndex]
+  drag=null
+  seekTime(point)
+}
+ticks.onpointercancel=()=>{drag=null}
+ticks.onkeydown=e=>{
+  if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return
+  e.preventDefault()
+  seekTime(point+(['ArrowLeft','ArrowUp'].includes(e.key)?-1:1)*(e.shiftKey?60:1))
+}
+function startTime(items){
+  segments=items
+  if(!items.length)return statusText('Không có bản ghi trong ngày này.')
+  $('timeline').hidden=false
+  scaleIndex=items.at(-1).end-items[0].start<600?1:3
+  point=items.at(-1).start
+  layoutTime()
+  seekTime(point)
+}
+$('trim').onsubmit=async e=>{
+  e.preventDefault()
+  const {signal}=task
+  const day=$('replay-day').value
+  const start=parseTime($('cut-start').value),minutes=Number($('minutes').value)
+  const result=$('cut-result')
+  const button=$('save-mp4')
+  button.disabled=true
+  result.textContent='Đang tạo MP4…'
+  try{
+    const res=await fetch(api+'/export/'+selected.key+'/'+day+'?start='+start+'&minutes='+minutes,{
+      method:'POST',headers:{'X-CameraView':'export'},signal
+    })
+    if(res.status===401)return showLogin()
+    if(!res.ok)throw Error(res.status===409?'Không đủ hình liên tục. Chọn giờ sớm hơn hoặc giảm số phút.':res.status===429?'Máy chủ đang bận, hãy thử lại sau.':'Không tạo được MP4. Kiểm tra lại thời gian.')
+    const blob=await res.blob()
+    if(signal.aborted)return
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(blob)
+    link.download='BlueVMS-'+day+'-'+clock(start).replaceAll(':','')+'-'+minutes+'min.mp4'
+    link.textContent='Lưu lại MP4'
+    result.replaceChildren(link)
+    signal.addEventListener('abort',()=>URL.revokeObjectURL(link.href),{once:true})
+    link.click()
+  }catch(err){if(!signal.aborted)result.textContent=errorText(err)}
+  finally{if(!signal.aborted)button.disabled=false}
+}
+
 async function switchMode(mode,clipId=null){
   task?.abort()
   task=new AbortController()
   const {signal}=task
   currentMode=mode
+  segments=[]
+  drag=null
+  $('timeline').hidden=true
+  $('save-mp4').disabled=false
+  $('cut-result').replaceChildren()
   clearMedia()
   const list=$('items')
   list.replaceChildren()
@@ -205,11 +367,11 @@ async function switchMode(mode,clipId=null){
     const day=$('replay-day').value
     if(!events&&!day)return statusText('Chọn ngày xem lại.')
     statusText('Đang tải…')
-    const base=events?'/clips':'/videos/'+key+'/'+day
+    const base=events?'/clips':'/timeline/'+key+'/'+day
     let items=await request(base,{signal})
     if(signal.aborted)return
     if(events)items=items.filter(item=>item.key===key)
-    else items.reverse()
+    else return startTime(items)
     const first=clipId?items.find(item=>item.id===clipId):items[0]
     if(!first)return statusText(events?'Camera này chưa có clip khả dụng.':'Không có bản ghi trong ngày này.')
     for(const item of items){

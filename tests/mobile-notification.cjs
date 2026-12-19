@@ -37,12 +37,12 @@ for(const mode of ['closed','open','stale']){
     const nodes={}
     const element=()=>({
       classList:{toggle(){},add(){},remove(){},contains(){return false}},addEventListener(){},replaceChildren(){},
-      children:[],dataset:{},append(child){this.child=child;this.children.push(child)},showModal(){this.open=true}
+      children:[],dataset:{},removeAttribute(){},append(child){this.firstElementChild=this.child=child;this.children.push(child)},showModal(){this.open=true}
     })
     const document={getElementById:key=>nodes[key]??=element(),createElement:element,querySelectorAll:()=>[]}
     const clips=['b'.repeat(32),id].map(id=>({id,key:'cam',name:'Gate',when:new Date().toISOString(),lengthMs:1000}))
     clips.unshift({...clips[0],key:'different',id:'other'})
-    const fetch=async path=>({ok:true,status:200,json:async()=>path==='/mobile/api/catalog'?{cameras:[{key:'cam',name:'Gate'}]}:path.includes('/videos/')?[{id:'record',name:'video'}]:clips})
+    const fetch=async path=>({ok:true,status:200,json:async()=>path==='/mobile/api/catalog'?{cameras:[{key:'cam',name:'Gate'}]}:path.includes('/timeline/')?[{id:'record',start:3600,end:3900}]:clips})
     const app=vm.createContext({document,fetch,window:{...element(),scrollTo(){}},AbortController,navigator:{},location:new URL(target),
       history:{replaceState(){}},URLSearchParams,clearInterval})
     vm.runInContext(read('app.js'),app)
@@ -52,7 +52,19 @@ for(const mode of ['closed','open','stale']){
     const frame=nodes['player-media']
     await app.switchMode('replay')
     assert.equal(nodes['player-title'].textContent,'Xem lại')
-    assert.match(frame.child.src,/\/videos\/cam\/.*\/record$/)
+    assert.match(frame.child.src,/\/videos\/cam\/.*\/record\?offset=0$/)
+    app.seekTime(3635)
+    assert.ok(frame.child.src.endsWith('?offset=35'))
+    assert.equal(nodes['cut-start'].value,'01:00:35')
+    app.seekTime(3999)
+    assert.match(nodes['player-status'].textContent,/Không có hình/)
+    nodes.axis.value='auto'
+    Object.assign(app.window,{innerWidth:844,innerHeight:390})
+    app.layoutTime()
+    assert.equal(vm.runInContext('vertical',app),true)
+    nodes.axis.value='x'
+    app.layoutTime()
+    assert.equal(vm.runInContext('vertical',app),false)
     await app.switchMode('events')
     assert.equal(frame.child.src,'/mobile/api/clips/'+'b'.repeat(32))
     await app.switchMode('ptz')
